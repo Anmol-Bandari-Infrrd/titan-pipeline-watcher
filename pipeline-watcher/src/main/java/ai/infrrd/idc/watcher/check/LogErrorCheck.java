@@ -109,8 +109,7 @@ public class LogErrorCheck implements Check {
             };
             findings.add(new Finding(severity, k.title(), hits.size(),
                     services(hits) + " · " + k.meaning() + (capped ? " (sampled)" : ""), docIds(hits),
-                    GrafanaLinks.of(env, () -> env.grafana().lokiLink("These log lines in Grafana (1h)",
-                            selector(hits) + " |= \"ERROR\" |~ " + GrafanaLinks.regex(k.match().pattern()), "now-1h", "now"))));
+                    serviceLinks(env, hits, now, "|= \"ERROR\" |~ " + GrafanaLinks.regex(k.match().pattern()))));
         });
 
         int minNew = props.thresholds().newErrorMinCount();
@@ -121,9 +120,9 @@ public class LogErrorCheck implements Check {
                 var snippet = searchSnippet(message(hits.get(0).line()));
                 findings.add(new Finding(Severity.WARNING, "New error · " + services(hits), hits.size(),
                         shorten(message(hits.get(0).line()), 140), docIds(hits),
-                        GrafanaLinks.of(env, () -> env.grafana().lokiLink("These log lines in Grafana (1h)",
-                                selector(hits) + " |= \"ERROR\"" + (snippet == null ? "" : " |= " + GrafanaLinks.literal(snippet)),
-                                "now-1h", "now"))));
+                        serviceLinks(env, hits, now, "|= \"ERROR\"" + (snippet == null ? "" : " |= " + GrafanaLinks.literal(snippet))))
+                        .withFirstStep("Trace one of the doc IDs to see the impact. If it's a real, recurring error, "
+                                + "add it to constants/ErrorCatalog with its meaning so it's recognised next time."));
             }
             envSeen.put(fp, now);
         }
@@ -244,12 +243,20 @@ public class LogErrorCheck implements Check {
         return ids.stream().limit(props.sampleSize()).toList();
     }
 
-    /** Stream selector for the services in these lines. */
-    private String selector(List<LogLine> hits) {
-        var svcs = hits.stream().map(l -> l.labels().get("instance")).filter(java.util.Objects::nonNull)
-                .distinct().sorted().limit(5).toList();
-        return "{" + GrafanaLinks.namespaces(props.logNamespaces())
-                + (svcs.isEmpty() ? "" : ", instance=~" + GrafanaLinks.literal(String.join("|", svcs))) + "}";
+    /** One Logs-dashboard link per service in these lines (busiest first, at most 3); the dashboard shows one service. */
+    private static List<CheckResult.Link> serviceLinks(EnvContext env, List<LogLine> hits, Instant now, String filter) {
+        var span = GrafanaLinks.span(hits, now, Duration.ofHours(1));
+        var makers = hits.stream()
+                .filter(l -> l.labels().get("namespace") != null && l.labels().get("instance") != null)
+                .collect(Collectors.groupingBy(l -> List.of(l.labels().get("namespace"), l.labels().get("instance")),
+                        Collectors.counting()))
+                .entrySet().stream()
+                .sorted(Map.Entry.<List<String>, Long>comparingByValue().reversed())
+                .limit(3)
+                .map(e -> (GrafanaLinks.LinkMaker) () -> env.grafana().logsLink(e.getKey().get(1) + " errors",
+                        e.getKey().get(0), e.getKey().get(1), filter, span[0], span[1]))
+                .toArray(GrafanaLinks.LinkMaker[]::new);
+        return GrafanaLinks.of(env, makers);
     }
 
     /** A fixed piece of the message to search for: the text before the first digit, if it's long enough. */

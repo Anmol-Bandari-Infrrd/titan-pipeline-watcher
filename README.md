@@ -5,7 +5,9 @@ status board for the office TV. Read-only, secondary reads, bounded queries.
 
 - **Dashboard:** `http://<host>:8530/pipeline-watcher/`: TV view; click anything for details, doc IDs, acknowledge.
   Add `?kiosk=1` on the office TV.
-- **JSON:** `/pipeline-watcher/api/status`, `/pipeline-watcher/api/envs/<env>` (includes sample doc IDs)
+- **DocTrace:** paste a doc or request id in the trace box (or click any doc ID): its timeline, failed steps, verdict and first step.
+- **JSON:** `/pipeline-watcher/api/status`, `/pipeline-watcher/api/envs/<env>`, `/pipeline-watcher/api/trace?env=&id=`
+- **Kill switch:** `POST /pipeline-watcher/api/pause` (or create `pipeline-watcher.paused`); `DELETE` to resume.
 - **How it works, in full detail (with flow diagrams):** [HOW-IT-WORKS.md](HOW-IT-WORKS.md)
 
 ## Run (pilot)
@@ -34,5 +36,12 @@ java -jar target/pipeline-watcher-1.0.jar
 | queues | 1 min | messages + 0 consumers for 10 min; backlog > 50 for 30 min and growing |
 | pods | 2 min | crash loop; OOMKilled + recent restart; 3+ restarts / 30 min; heap > 90%; deployment missing pods |
 | logs | 5 min | known errors from `constants/ErrorCatalog.java` above their count; a new error (not seen in 7 days) 10+ times in 15 min |
+| infra | 2 min | image pull / can't start; node not ready or under pressure; disk > 85% (red > 90% or full in 7 days); KEDA scaler erroring 30 min; HTTP 5xx > 2%; consumer errors > 5%; 401/403 spike. Info: CPU throttling, autoscaler at max |
+| mongo | 1 min | replication lag > 30 s; no secondary; lock queue > 50. Also pauses our own Mongo reads above 10 s lag |
+| mongo-slow | 15 min | slow-query lines 3× yesterday and last week (and 200+). Info: collection scans |
+| intake | 15 min | a client's uploads (2 h) below 30% of its usual for that hour of the week. **Silent** for now (info only) |
+
+Every issue carries a **first step** for the on-call. Checks back off after 3 failures in a row, and new checks can start
+in **silent mode** (`watcher.silent-checks`).
 
 All thresholds are in `application.yml` (`watcher.*`).

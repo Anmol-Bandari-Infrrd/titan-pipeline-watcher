@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mongo Health</title>
+<style>
+  :root {
+    --bg: #0b0e13; --panel: #141922; --panel2: #1a2029; --line: #232b38; --text: #e6e9ef; --muted: #8a94a6;
+    --ok: #2fbf71; --warn: #f0a33a; --crit: #ef4b4b; --grey: #5b6474; --info: #5b8def;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+  body { padding: 20px 16px; max-width: 1700px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { margin: 0; font-size: 24px; font-weight: 600; }
+  a.back { color: var(--text); text-decoration: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font-size: 14px; }
+  a.back:hover { border-color: var(--muted); }
+  .spacer { flex: 1; }
+  .muted { color: var(--muted); }
+  #summary { font-size: 14px; }
+  #stale { display: none; background: var(--crit); color: #fff; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 14px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
+  @media (max-width: 440px) { #grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border-radius: 10px; padding: 14px 16px; border-left: 6px solid var(--grey); min-width: 0; }
+  .card.OK { border-left-color: var(--ok); } .card.WARNING { border-left-color: var(--warn); } .card.CRITICAL { border-left-color: var(--crit); }
+  .head { display: flex; align-items: baseline; gap: 10px; }
+  .env { font-size: 20px; font-weight: 600; }
+  .pill { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; font-weight: 700; color: var(--grey); }
+  .OK .pill { color: var(--ok); } .WARNING .pill { color: var(--warn); } .CRITICAL .pill { color: var(--crit); }
+  .problems { margin: 10px 0 4px; padding: 0; list-style: none; font-size: 14px; }
+  .problems li { padding: 6px 8px; border-radius: 6px; background: var(--bg); margin-bottom: 4px; }
+  .CRITICAL .problems li { border-left: 3px solid var(--crit); } .WARNING .problems li { border-left: 3px solid var(--warn); }
+  .members { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  .member { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); }
+  .member.down { border-color: var(--crit); color: var(--crit); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td { padding: 5px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  td:first-child { color: var(--muted); width: 38%; padding-right: 10px; }
+  .w { color: var(--warn); } .c { color: var(--crit); }
+  .disk { margin: 3px 0 6px; }
+  .bar { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin-top: 3px; }
+  .bar i { display: block; height: 100%; background: var(--ok); }
+  .bar i.w { background: var(--warn); } .bar i.c { background: var(--crit); }
+  .note { font-size: 12px; color: var(--muted); margin-top: 18px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="./">← Pipeline Watch</a>
+  <h1>Mongo health</h1>
+  <span id="summary" class="muted"></span>
+  <span class="spacer"></span>
+  <div id="stale">Data is stale — watcher not responding</div>
+  <span id="updated" class="muted"></span>
+</header>
+<div id="grid"></div>
+<p class="note">
+  From each prod's Mongo exporter in Prometheus, read by the watcher every minute (slow queries every 15 min, from the Mongo logs).
+  Red / amber use the same limits as the main board: no primary or secondary, a member down, secondary over 30 s behind for 5 min,
+  over 50 operations waiting on the lock for 5 min, a data disk 90%+ used or full within 7 days (amber above 85%).
+  Latency and operations are the primary's, over the last 5 min. Oplog window = how long a secondary can be offline and still catch up
+  without a full resync.
+</p>
+<script>
+const REFRESH_MS = 30000, STALE_MS = 3 * 60000;
+const ORDER = { CRITICAL: 0, WARNING: 1, UNKNOWN: 2, OK: 3 };
+let lastOk = 0;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const num = (v, d = 0) => v == null ? '–' : Number(v).toLocaleString(undefined, { maximumFractionDigits: d });
+const ms = (v) => v == null ? '–' : v >= 1000 ? (v / 1000).toFixed(1) + ' s' : v >= 10 ? Math.round(v) + ' ms' : v.toFixed(1) + ' ms';
+const dur = (s) => s == null ? '–' : s < 3600 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' d';
+const days = (d) => d < 1 ? Math.round(d * 24) + ' h' : Math.round(d) + ' d';
+
+function row(tb, label, value, cls) {
+  const tr = el('tr'), v = el('td', cls || null);
+  if (value instanceof Node) v.append(value); else v.textContent = value;
+  tr.append(el('td', null, label), v); tb.append(tr);
+}
+
+function card(h) {
+  const c = el('div', 'card ' + h.status), s = h.snapshot;
+  const head = el('div', 'head'); head.append(el('span', 'env', h.env), el('span', 'pill', h.status === 'OK' ? 'healthy' : h.status.toLowerCase()));
+  c.append(head);
+  if (h.problems.length) { const ul = el('ul', 'problems'); h.problems.forEach(p => ul.append(el('li', null, p))); c.append(ul); }
+  if (!s) return c;
+  const m = el('div', 'members');
+  s.members.forEach(x => m.append(el('span', 'member' + (x.healthy ? '' : ' down'), x.name + ' · ' + x.state + (x.healthy ? ' ✓' : ' ✗'))));
+  c.append(m);
+  const tb = el('table');
+  row(tb, 'Replication lag', num(s.lagNow) + ' s now · max ' + num(s.lagMax1h) + ' s in 1 h', s.lag5m > 30 ? 'c' : s.lagNow > 30 ? 'w' : null);
+  row(tb, 'Lock queue', num(s.lockNow) + ' waiting', s.lock5m > 50 ? 'w' : null);
+  row(tb, 'Connections', s.connections == null ? '–' : num(s.connections) + ' open · ' + num(s.connectionsAvailable) + ' free');
+  const ops = Object.entries(s.opsPerSecond || {}).filter(([, v]) => v >= 0.05).sort((a, b) => b[1] - a[1]);
+  row(tb, 'Operations / s', ops.length ? ops.map(([k, v]) => k + ' ' + num(v, v < 10 ? 1 : 0)).join(' · ') : 'idle');
+  row(tb, 'Latency (avg)', 'read ' + ms(s.readMs) + ' · write ' + ms(s.writeMs));
+  row(tb, 'Oplog window', s.oplogHours == null ? '–' : num(s.oplogHours, 1) + ' h', s.oplogHours != null && s.oplogHours < 6 ? 'w' : null);
+  row(tb, 'Last restart', s.uptimeSeconds == null ? '–' : dur(s.uptimeSeconds) + ' ago', s.uptimeSeconds != null && s.uptimeSeconds < 3600 ? 'w' : null);
+  if (h.slow) {
+    const jump = h.slow.last15m >= 200 && h.slow.last15m > 3 * Math.max(h.slow.yesterday, h.slow.lastWeek);
+    row(tb, 'Slow queries (15 min)', num(h.slow.last15m) + ' · yesterday ' + num(h.slow.yesterday) + ' · last week ' + num(h.slow.lastWeek), jump ? 'w' : null);
+  }
+  const disks = el('div');
+  if (!s.disks.length) disks.textContent = '–';
+  s.disks.forEach(d => {
+    const pct = Math.round(d.usedRatio * 100), cls = d.usedRatio >= 0.9 || (d.daysToFull != null && d.daysToFull < 7) ? 'c' : d.usedRatio > 0.85 ? 'w' : '';
+    const box = el('div', 'disk');
+    box.append(el('div', cls, d.name + ' · ' + pct + '%' + (d.daysToFull != null ? ' · full in ~' + days(d.daysToFull) : '')));
+    const bar = el('div', 'bar'), fill = el('i', cls); fill.style.width = Math.min(100, pct) + '%'; bar.append(fill); box.append(bar);
+    disks.append(box);
+  });
+  row(tb, 'Data disks', disks);
+  c.append(tb);
+  return c;
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('api/mongo', { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    lastOk = Date.now();
+    const envs = data.envs.slice().sort((a, b) => (ORDER[a.status] - ORDER[b.status]) || a.env.localeCompare(b.env));
+    document.getElementById('grid').replaceChildren(...envs.map(card));
+    const count = (st) => envs.filter(e => e.status === st).length;
+    const parts = [['CRITICAL', 'critical'], ['WARNING', 'warning'], ['UNKNOWN', 'no data'], ['OK', 'healthy']]
+      .filter(([st]) => count(st)).map(([st, label]) => count(st) + ' ' + label);
+    document.getElementById('summary').textContent = parts.join(' · ');
+    document.getElementById('updated').textContent = 'updated ' + new Date(data.generatedAt).toLocaleTimeString();
+  } catch (e) { /* keep the last view; the stale banner shows if this lasts */ }
+  document.getElementById('stale').style.display = lastOk && Date.now() - lastOk > STALE_MS ? 'block' : 'none';
+}
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

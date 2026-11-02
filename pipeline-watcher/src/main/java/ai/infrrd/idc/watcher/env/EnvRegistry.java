@@ -54,8 +54,10 @@ public class EnvRegistry {
         var settings = MongoClientSettings.builder()
                 .applyConnectionString(cs)
                 .applicationName("pipeline-watcher")
-                // Never touch the primary.
-                .readPreference(ReadPreference.secondaryPreferred())
+                // Never touch the primary. Our replica sets have one secondary: secondaryPreferred would
+                // silently read from the primary while it is down, so fail instead (env shows unreachable).
+                // A secondary lagging more than 2 min is skipped too.
+                .readPreference(ReadPreference.secondary(120, TimeUnit.SECONDS))
                 .applyToClusterSettings(b -> b.serverSelectionTimeout(15, TimeUnit.SECONDS))
                 .applyToSocketSettings(b -> b.connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS))
                 .applyToConnectionPoolSettings(b -> b.maxSize(5))

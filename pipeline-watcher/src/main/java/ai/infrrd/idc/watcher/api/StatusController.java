@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import ai.infrrd.idc.watcher.board.AckStore;
+import ai.infrrd.idc.watcher.board.CheckRunner;
 import ai.infrrd.idc.watcher.board.StatusBoard;
 import ai.infrrd.idc.watcher.board.StatusBoard.EnvView;
 
@@ -23,7 +24,7 @@ import ai.infrrd.idc.watcher.board.StatusBoard.EnvView;
 public class StatusController {
 
     /** {@code startedAt} lets the page offer "only issues that appeared since the service started". */
-    public record Status(Instant generatedAt, Instant startedAt, List<EnvView> envs) {
+    public record Status(Instant generatedAt, Instant startedAt, boolean paused, List<EnvView> envs) {
     }
 
     private static final Instant STARTED_AT = Instant.ofEpochMilli(ManagementFactory.getRuntimeMXBean().getStartTime());
@@ -33,15 +34,30 @@ public class StatusController {
 
     private final StatusBoard board;
     private final AckStore acks;
+    private final CheckRunner runner;
 
-    public StatusController(StatusBoard board, AckStore acks) {
+    public StatusController(StatusBoard board, AckStore acks, CheckRunner runner) {
         this.board = board;
         this.acks = acks;
+        this.runner = runner;
+    }
+
+    /** Kill switch: stops every check within 15 s (POST) until resumed (DELETE). Survives restarts. */
+    @PostMapping("/api/pause")
+    public ResponseEntity<String> pause() throws java.io.IOException {
+        runner.setPaused(true);
+        return ResponseEntity.ok("paused");
+    }
+
+    @DeleteMapping("/api/pause")
+    public ResponseEntity<String> resume() throws java.io.IOException {
+        runner.setPaused(false);
+        return ResponseEntity.ok("running");
     }
 
     @GetMapping("/api/status")
     public Status status() {
-        return new Status(Instant.now(), STARTED_AT, board.snapshot());
+        return new Status(Instant.now(), STARTED_AT, board.paused(), board.snapshot());
     }
 
     @GetMapping("/api/envs/{env}")

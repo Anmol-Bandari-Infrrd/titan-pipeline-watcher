@@ -20,14 +20,14 @@ flowchart LR
         direction TB
         REG["EnvRegistry<br/>1 Mongo client + 1 Grafana client per env"]
         RUN["CheckRunner<br/>timer every 15s, 16 threads"]
-        CHK["8 checks"]
+        CHK["12 checks"]
         BRD["StatusBoard<br/>latest results, issues, trends"]
         ACK["AckStore"]
         API["REST API /api/*"]
         PAGE["index.html (dashboard)"]
     end
 
-    M1 & M2 & MX -- "read-only queries,<br/>secondary preferred" --> REG
+    M1 & M2 & MX -- "read-only queries,<br/>secondary only" --> REG
     G1 & G2 & GX -- "HTTPS, one login session<br/>per env" --> REG
     REG --> CHK
     RUN -- "runs when due" --> CHK

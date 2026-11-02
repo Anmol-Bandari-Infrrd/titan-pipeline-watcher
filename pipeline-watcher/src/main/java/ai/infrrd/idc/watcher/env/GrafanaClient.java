@@ -34,11 +34,22 @@ public class GrafanaClient {
     public record Sample(Map<String, String> labels, double value) {
     }
 
-    public record LogLine(Map<String, String> labels, String line) {
+    /** {@code time} is when the line was logged (null when unknown, e.g. in tests). */
+    public record LogLine(Map<String, String> labels, String line, Instant time) {
+        public LogLine(Map<String, String> labels, String line) {
+            this(labels, line, null);
+        }
     }
 
     /** Grafana's own data-proxy limit is 30s; waiting longer is pointless. */
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
+    /** The shared "Logs" dashboard; provisioned with this UID in every prod (checked 2026-10-28). */
+    private static final String LOGS_DASHBOARD_UID = "a7e130cb82be229d6f3edbfd0a438001";
+    private static final String ALL = "$__all";
+    private static final java.time.format.DateTimeFormatter UTC_ISO =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(java.time.ZoneOffset.UTC);
+    private static final java.time.format.DateTimeFormatter UTC_LABEL =
+            java.time.format.DateTimeFormatter.ofPattern("d MMM HH:mm").withZone(java.time.ZoneOffset.UTC);
     /**
      * Max requests in flight to one env's Grafana. Without it, startup (every check at once + the logs
      * check loading 6h of history) queued requests inside Grafana past the timeout (auprod, 2026-10-21).
@@ -57,7 +68,8 @@ public class GrafanaClient {
     private static final Duration LOG_TIMEOUT = Duration.ofSeconds(60);
 
     private final CookieManager cookies = new CookieManager();
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).cookieHandler(cookies).build();
+    /** Replaced after a timeout (see {@link #send}); the cookies, and so the session, carry over. */
+    private volatile HttpClient http = newHttp();
     private final ObjectMapper mapper;
     private final String baseUrl;
     private final String token;
@@ -98,6 +110,24 @@ public class GrafanaClient {
         return samples;
     }
 
+    /** A LogQL metric query (e.g. sum(count_over_time(...))) evaluated at {@code at}. */
+    public List<Sample> logInstantQuery(String logQl, Instant at) throws IOException, InterruptedException {
+        return logInstantQuery(logQl, at, LOG_TIMEOUT);
+    }
+
+    /** Same, giving up after {@code timeout} (waiting for a free slot included): for lookups a person is waiting on. */
+    public List<Sample> logInstantQuery(String logQl, Instant at, Duration timeout) throws IOException, InterruptedException {
+        var path = "/api/datasources/proxy/uid/" + lokiUid() + "/loki/api/v1/query?query="
+                + URLEncoder.encode(logQl, StandardCharsets.UTF_8) + "&time=" + nanos(at);
+        var samples = new ArrayList<Sample>();
+        for (var series : get(path, timeout).path("data").path("result")) {
+            var labels = new HashMap<String, String>();
+            series.path("metric").fields().forEachRemaining(e -> labels.put(e.getKey(), e.getValue().asText()));
+            samples.add(new Sample(labels, series.path("value").path(1).asDouble()));
+        }
+        return samples;
+    }
+
     /** Log lines from the env's Loki (newest first), at most {@code limit}. */
     public List<LogLine> logQuery(String logQl, Instant start, Instant end, int limit)
             throws IOException, InterruptedException {
@@ -109,37 +139,58 @@ public class GrafanaClient {
             var labels = new HashMap<String, String>();
             stream.path("stream").fields().forEachRemaining(e -> labels.put(e.getKey(), e.getValue().asText()));
             for (var value : stream.path("values")) {
-                lines.add(new LogLine(labels, value.path(1).asText()));
+                lines.add(new LogLine(labels, value.path(1).asText(), fromNanos(value.path(0).asText())));
             }
         }
         return lines;
     }
 
-    /** Grafana link that opens Explore on this env's Prometheus with the query already run. */
-    public CheckResult.Link promLink(String label, String promQl, String from, String to)
-            throws IOException, InterruptedException {
-        return exploreLink(label, datasourceUid(), "prometheus", promQl, from, to);
-    }
-
-    /** Grafana link that opens Explore on this env's Loki with the query already run. */
-    public CheckResult.Link lokiLink(String label, String logQl, String from, String to)
-            throws IOException, InterruptedException {
-        return exploreLink(label, lokiUid(), "loki", logQl, from, to);
-    }
-
     /**
-     * Grafana Explore URL (format: /explore?schemaVersion=1&panes={"a":{datasource, queries, range}}).
-     * {@code from}/{@code to} are Grafana times: "now-1h", "now", or epoch milliseconds as a string.
+     * Link to the shared "Logs" dashboard (same UID in every prod), in the format developers share.
+     * Dashboards, unlike Explore, open for Viewer accounts. The dashboard shows one namespace; a null
+     * {@code deployment} means all of it. {@code filter} is raw LogQL pipeline text, e.g. {@code |= "ERROR"}.
+     * The window is fixed and in UTC (not "now-1h"), so the link still shows the lines hours later or
+     * after the issue resolved. The window is added to the label.
      */
-    private CheckResult.Link exploreLink(String label, String uid, String type, String expr, String from, String to) {
+    public CheckResult.Link logsLink(String label, String namespace, String deployment, String filter,
+            Instant from, Instant to) throws IOException, InterruptedException {
+        var vars = new java.util.LinkedHashMap<String, String>();
+        vars.put("orgId", "1");
+        vars.put("from", UTC_ISO.format(from));
+        vars.put("to", UTC_ISO.format(to));
+        vars.put("timezone", "utc");
+        vars.put("var-logs", lokiUid());
+        vars.put("var-logmetrics", lokiUid());
+        vars.put("var-metrics", datasourceUid());
+        vars.put("var-cluster", "");
+        vars.put("var-namespace", namespace);
+        vars.put("var-deployment", deployment == null ? ALL : deployment);
+        vars.put("var-statefulset", ALL);
+        vars.put("var-daemonset", ALL);
+        vars.put("var-pod", ALL);
+        vars.put("var-container", ALL);
+        vars.put("var-level", ALL);
+        vars.put("var-filter", filter == null ? "" : filter);
+        var query = new StringBuilder();
+        vars.forEach((k, v) -> query.append(query.isEmpty() ? "?" : "&").append(k).append('=')
+                .append(URLEncoder.encode(v, StandardCharsets.UTF_8)));
+        return new CheckResult.Link(label + " · " + window(from, to), baseUrl + "/d/" + LOGS_DASHBOARD_UID + "/logs" + query);
+    }
+
+    /** "27 Oct 14:05 → 15:05 UTC" (the date is repeated only when the window crosses midnight). */
+    private static String window(Instant from, Instant to) {
+        var f = UTC_LABEL.format(from);
+        var t = UTC_LABEL.format(to);
+        boolean sameDay = f.substring(0, f.lastIndexOf(' ')).equals(t.substring(0, t.lastIndexOf(' ')));
+        return f + " → " + (sameDay ? t.substring(t.lastIndexOf(' ') + 1) : t) + " UTC";
+    }
+
+    private static Instant fromNanos(String nanos) {
         try {
-            var query = Map.of("refId", "A", "expr", expr, "datasource", Map.of("type", type, "uid", uid));
-            var pane = Map.of("datasource", uid, "queries", List.of(query), "range", Map.of("from", from, "to", to));
-            var panes = mapper.writeValueAsString(Map.of("a", pane));
-            return new CheckResult.Link(label, baseUrl + "/explore?schemaVersion=1&orgId=1&panes="
-                    + URLEncoder.encode(panes, StandardCharsets.UTF_8));
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            throw new IllegalStateException(e);
+            long n = Long.parseLong(nanos);
+            return Instant.ofEpochSecond(n / 1_000_000_000L, n % 1_000_000_000L);
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 
@@ -214,13 +265,36 @@ public class GrafanaClient {
         return b.build();
     }
 
+    /**
+     * At most MAX_IN_FLIGHT requests per Grafana. A request waits for a free slot no longer than its own timeout:
+     * when a Grafana is slow, requests used to queue without limit (auprod 2026-11-02: checks "failed after 116 s",
+     * a DocTrace waited 1 min 46 s), now they fail fast with a clear reason and the back-off takes over.
+     */
     private HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {
-        inFlight.acquire();
+        var wait = request.timeout().orElse(TIMEOUT);
+        if (!inFlight.tryAcquire(wait.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            throw new java.net.http.HttpTimeoutException("Grafana busy: no free request slot in " + wait.toSeconds()
+                    + " s (" + MAX_IN_FLIGHT + " slow requests already running)");
+        }
+        var client = http;
         try {
-            return http.send(request, HttpResponse.BodyHandlers.ofString());
+            return client.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (java.net.http.HttpTimeoutException e) {
+            // After a network drop the pooled connection can be dead without being closed (2026-11-02: laptop
+            // network blip at 11:34, then every Grafana call on 8 prods timed out for 30+ min while curl worked).
+            // Java keeps reusing it, so start a fresh pool; the next request opens a new connection.
+            if (http == client) {
+                http = newHttp();
+                LoggerFactory.getLogger(GrafanaClient.class).info("Grafana timed out; reconnecting: {}", baseUrl);
+            }
+            throw e;
         } finally {
             inFlight.release();
         }
+    }
+
+    private HttpClient newHttp() {
+        return HttpClient.newBuilder().connectTimeout(TIMEOUT).cookieHandler(cookies).build();
     }
 
     /** Logged in, and not about to expire. */

@@ -58,10 +58,7 @@ class LogErrorCheckTest {
         });
     }
 
-    private static final LogErrorCheck CHECK = new LogErrorCheck(new ai.infrrd.idc.watcher.config.WatcherProperties(
-            java.util.List.of(), 168, java.util.List.of(), java.util.List.of(), 30, Map.of(), 0.7, 20,
-            java.util.List.of(), java.util.List.of("orch"),
-            new ai.infrrd.idc.watcher.config.WatcherProperties.Thresholds(5, 5, 3, 0.2, 20, 10, 50, 3, 0.9, 10)));
+    private static final LogErrorCheck CHECK = new LogErrorCheck(ai.infrrd.idc.watcher.config.TestProps.props());
 
     @Test
     void modelTrainingIdIsNotADocId() {

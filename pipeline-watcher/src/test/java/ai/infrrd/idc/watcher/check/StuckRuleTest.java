@@ -14,15 +14,12 @@ import org.junit.jupiter.api.Test;
 
 import ai.infrrd.idc.watcher.check.StuckRule.Activity;
 import ai.infrrd.idc.watcher.config.WatcherProperties;
-import ai.infrrd.idc.watcher.config.WatcherProperties.Thresholds;
 
 class StuckRuleTest {
 
     private static final Instant NOW = Instant.parse("2026-10-16T12:00:00Z");
 
-    private static final WatcherProperties PROPS = new WatcherProperties(List.of(), 72, List.of(),
-            List.of("page_classification"), 30, Map.of("GENIE", 45, "OCROutputConsumer", 20), 0.7, 20,
-            List.of("core"), List.of("core"), new Thresholds(5, 5, 3, 0.2, 20, 10, 50, 3, 0.9, 10));
+    private static final WatcherProperties PROPS = ai.infrrd.idc.watcher.config.TestProps.props();
 
     private final StuckRule rule = new StuckRule(PROPS);
 

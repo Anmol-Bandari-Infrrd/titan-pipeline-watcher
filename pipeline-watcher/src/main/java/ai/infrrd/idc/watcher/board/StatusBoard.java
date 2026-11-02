@@ -71,6 +71,7 @@ public class StatusBoard {
     private final Map<String, Map<String, CheckState>> states = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Deque<Point>>> history = new ConcurrentHashMap<>();
     private final Map<String, Boolean> configured = new ConcurrentHashMap<>();
+    private volatile boolean paused;
     /** key -> when the issue was first / last seen while active. */
     private final Map<String, Seen> seen = new ConcurrentHashMap<>();
     private final Deque<Resolved> resolved = new ArrayDeque<>();
@@ -109,6 +110,15 @@ public class StatusBoard {
         } catch (IOException e) {
             LoggerFactory.getLogger(StatusBoard.class).warn("Could not save {}: {}", seenFile, e.getMessage());
         }
+    }
+
+    /** Kill switch state, shown as a banner on the page. */
+    public void setPaused(boolean paused) {
+        this.paused = paused;
+    }
+
+    public boolean paused() {
+        return paused;
     }
 
     public static String key(String env, String check, String title) {

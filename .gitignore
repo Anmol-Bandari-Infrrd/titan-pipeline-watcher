@@ -5,3 +5,4 @@ logs/
 application-local.yml
 pipeline-watcher-acks.json
 pipeline-watcher-state.json
+pipeline-watcher.paused

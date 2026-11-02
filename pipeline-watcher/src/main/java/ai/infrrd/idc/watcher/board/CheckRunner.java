@@ -1,5 +1,8 @@
 package ai.infrrd.idc.watcher.board;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -15,8 +18,11 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import ai.infrrd.idc.watcher.check.Check;
+import ai.infrrd.idc.watcher.check.CheckResult;
+import ai.infrrd.idc.watcher.config.WatcherProperties;
 import ai.infrrd.idc.watcher.env.EnvContext;
 import ai.infrrd.idc.watcher.env.EnvRegistry;
+import ai.infrrd.idc.watcher.env.MongoGuard;
 
 import com.mongodb.MongoException;
 import com.mongodb.MongoSecurityException;
@@ -27,6 +33,12 @@ import jakarta.annotation.PreDestroy;
 /**
  * Runs every (env, check) pair on its own interval in a small thread pool. A slow or unreachable
  * env never delays the others, and the same pair never runs twice at once.
+ *
+ * Safety, so watching never adds to a problem:
+ *  - kill switch: while the pause file exists nothing runs (checked every tick, i.e. within 15 s)
+ *  - back-off: after 3 failures in a row a pair waits 2x, 4x ... its interval (max 15 min) between tries
+ *  - Mongo guard: Mongo-reading checks are skipped while the env's replication lag / lock queue is high
+ *  - silent mode: findings of checks listed in watcher.silent-checks are shown as INFO only
  */
 @Component
 public class CheckRunner {
@@ -34,18 +46,27 @@ public class CheckRunner {
     private static final Logger log = LoggerFactory.getLogger(CheckRunner.class);
     /** Checks mostly wait on network I/O; enough threads that one slow env can't starve the rest. */
     private static final int THREADS = 16;
+    static final Duration MAX_BACKOFF = Duration.ofMinutes(15);
 
     private final EnvRegistry envs;
     private final List<Check> checks;
     private final StatusBoard board;
+    private final MongoGuard guard;
+    private final WatcherProperties props;
+    private final Path pauseFile;
+    private final Map<String, Integer> failuresInARow = new ConcurrentHashMap<>();
     private final ExecutorService pool = Executors.newFixedThreadPool(THREADS);
     private final Map<String, Instant> lastStart = new ConcurrentHashMap<>();
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
-    public CheckRunner(EnvRegistry envs, List<Check> checks, StatusBoard board) {
+    public CheckRunner(EnvRegistry envs, List<Check> checks, StatusBoard board, MongoGuard guard,
+            WatcherProperties props) {
         this.envs = envs;
         this.checks = checks;
         this.board = board;
+        this.guard = guard;
+        this.props = props;
+        this.pauseFile = Path.of(props.pauseFile() == null ? "./pipeline-watcher.paused" : props.pauseFile());
         var startedAt = Instant.now();
         for (var env : envs.all()) {
             board.register(env.name(), checks.stream().anyMatch(c -> c.appliesTo(env)));
@@ -60,29 +81,71 @@ public class CheckRunner {
     @Scheduled(fixedDelay = 15_000, initialDelay = 2_000)
     public void tick() {
         var now = Instant.now();
+        boolean paused = isPaused();
+        board.setPaused(paused);
+        if (paused) {
+            return;
+        }
         for (var env : envs.all()) {
             for (var check : checks) {
                 var key = env.name() + "/" + check.name();
                 var last = lastStart.get(key);
-                boolean due = last == null || !last.plus(check.interval()).isAfter(now);
+                var wait = waitAfter(check.interval(), failuresInARow.getOrDefault(key, 0));
+                boolean due = last == null || !last.plus(wait).isAfter(now);
                 if (check.appliesTo(env) && due && running.add(key)) {
                     lastStart.put(key, now);
-                    pool.submit(() -> runOne(env, check, key));
+                    var blocked = check.usesMongo() ? guard.blocked(env.name(), now) : java.util.Optional.<String>empty();
+                    if (blocked.isPresent()) {
+                        // A deliberate pause, not a failure: the check keeps its last result (the "mongo" check shows
+                        // the pause as info) and it doesn't count toward back-off.
+                        log.debug("{} skipped: {}", key, blocked.get());
+                        running.remove(key);
+                    } else {
+                        pool.submit(() -> runOne(env, check, key));
+                    }
                 }
             }
         }
+    }
+
+    public boolean isPaused() {
+        return Files.exists(pauseFile);
+    }
+
+    /** Kill switch from the API: creates or deletes the pause file. */
+    public void setPaused(boolean pause) throws java.io.IOException {
+        if (pause) {
+            Files.writeString(pauseFile, "paused at " + Instant.now() + "\n");
+        } else {
+            Files.deleteIfExists(pauseFile);
+        }
+        board.setPaused(pause);
+    }
+
+    /** Normal interval; after 3+ failures in a row, 2x, 4x, 8x ... the interval, never more than 15 min. */
+    static Duration waitAfter(Duration interval, int failures) {
+        if (failures < 3) {
+            return interval;
+        }
+        var backoff = interval.multipliedBy(1L << Math.min(failures - 2, 10));
+        return backoff.compareTo(MAX_BACKOFF) > 0 ? (interval.compareTo(MAX_BACKOFF) > 0 ? interval : MAX_BACKOFF) : backoff;
     }
 
     private void runOne(EnvContext env, Check check, String key) {
         long started = System.currentTimeMillis();
         try {
             var result = check.run(env, Instant.now());
+            failuresInARow.remove(key);
+            if (props.silent(check.name())) {
+                result = new CheckResult(result.findings().stream().map(f -> f.silenced()).toList(), result.values());
+            }
             board.success(env.name(), check.name(), result, Instant.now());
             log.debug("{} ok in {} ms, {} findings", key, System.currentTimeMillis() - started, result.findings().size());
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
+            failuresInARow.merge(key, 1, Integer::sum);
             board.failure(env.name(), check.name(), shortError(e), Instant.now());
             log.warn("{} failed after {} ms: {}", key, System.currentTimeMillis() - started, e.toString());
         } finally {

@@ -16,4 +16,9 @@ public interface Check {
     boolean appliesTo(EnvContext env);
 
     CheckResult run(EnvContext env, Instant now) throws Exception;
+
+    /** True for checks that query Mongo: they pause while the env's replica set is struggling. */
+    default boolean usesMongo() {
+        return false;
+    }
 }

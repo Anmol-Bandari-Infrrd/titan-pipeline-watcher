@@ -27,8 +27,20 @@
   #filter.on { display: inline-block; }
   .spacer { flex: 1; }
   #clock { font-size: 1.3vw; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #paused { display: none; background: var(--warn); color: #000; padding: .4vw 1vw; border-radius: .4vw; font-size: 1.1vw; font-weight: 700; }
+  #trace-form { display: flex; gap: .4vw; }
+  #trace-form input, #trace-form select { font-size: .95vw; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: .4vw; padding: .35vw .6vw; }
+  #trace-form input { width: 16vw; min-width: 160px; }
   #stale { display: none; background: var(--crit); color: #fff; padding: .4vw 1vw; border-radius: .4vw; font-size: 1.1vw; font-weight: 600; }
   header button { font-size: .95vw; }
+  /* Mongo health link: its dot is the worst Mongo status of all prods. On the TV it only shows when something is wrong. */
+  #btn-mongo { font-size: .95vw; color: var(--text); text-decoration: none; background: var(--panel2); border: 1px solid var(--line);
+    border-radius: .4vw; padding: .35vw .8vw; white-space: nowrap; }
+  #btn-mongo:hover { border-color: var(--muted); }
+  #btn-mongo .dot { display: inline-block; width: .7vw; height: .7vw; min-width: 9px; min-height: 9px; border-radius: 50%; background: var(--grey); margin-right: .4vw; }
+  #btn-mongo.OK .dot { background: var(--ok); } #btn-mongo.WARNING .dot { background: var(--warn); }
+  #btn-mongo.CRITICAL { border-color: var(--crit); } #btn-mongo.CRITICAL .dot { background: var(--crit); }
+  body.kiosk #btn-mongo:not(.WARNING):not(.CRITICAL) { display: none; }
   .toggle { display: inline-flex; align-items: center; gap: .4vw; font-size: .95vw; color: var(--muted); cursor: pointer; white-space: nowrap; }
   .toggle input { width: 1vw; height: 1vw; min-width: 14px; min-height: 14px; accent-color: var(--warn); cursor: pointer; }
   #since-note { color: var(--warn); }
@@ -101,6 +113,15 @@
   #drawer input, #drawer select { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; }
   #drawer table { width: 100%; border-collapse: collapse; }
   #drawer td { padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  #drawer .verdict { font-size: 16px; font-weight: 600; border-left: 4px solid var(--grey); }
+  #drawer .verdict.failed, #drawer .verdict.stuck { border-left-color: var(--crit); }
+  #drawer .verdict.review, #drawer .verdict.parent, #drawer .verdict.in_progress { border-left-color: var(--warn); }
+  #drawer .verdict.completed { border-left-color: var(--ok); }
+  #drawer .step { border-left: 4px solid var(--info); }
+  #drawer .mono { font: 12px ui-monospace, monospace; word-break: break-all; }
+  #drawer tr.fail td { color: #ff9c9c; }
+  #drawer td.nowrap { white-space: nowrap; }
+  #drawer tr.clickable:hover { background: var(--panel2); }
   #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line);
     padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; font-size: 14px; z-index: 20; }
 </style>
@@ -110,9 +131,13 @@
   <h1>Pipeline Watch</h1>
   <button id="filter" class="ui" title="Clear filter"></button>
   <span class="spacer"></span>
+  <div id="paused">PAUSED — no checks are running</div>
   <div id="stale">Data is stale — watcher not responding</div>
+  <form id="trace-form" class="ui" title="DocTrace: where is this document now, and what happened to it">
+    <select id="trace-env"></select><input id="trace-id" placeholder="Trace a doc or request id" autocomplete="off"></form>
   <label class="ui toggle" title="Hide issues that already existed when the service started">
     <input type="checkbox" id="since-start"> Only since service start<span id="since-note"></span></label>
+  <a id="btn-mongo" href="mongo.html" title="Mongo health of every prod"><span class="dot"></span><span id="mongo-label">Mongo health</span></a>
   <button class="ui" id="btn-history">Resolved / Checks</button>
   <div id="clock"></div>
 </header>
@@ -124,7 +149,7 @@
       <div><h2>Stuck docs · 24h</h2><div id="trend-stuck"></div></div>
       <div><h2>Failures (30 min) · 24h</h2><div id="trend-failed"></div></div>
     </div>
-    <h2 style="margin-top:1.2vw">Recurring errors · 15 min</h2><div id="recurring"></div>
+    <h2 style="margin-top:1.2vw">Info · recurring errors &amp; silent checks</h2><div id="recurring"></div>
   </section>
 </main>
 <footer id="footer"></footer>
@@ -196,6 +221,9 @@ function trendRows(key, target) {
 function render() {
   if (!data) return;
   document.getElementById('tiles').replaceChildren(...data.envs.map(tile));
+  document.getElementById('paused').style.display = data.paused ? 'block' : 'none';
+  const sel = document.getElementById('trace-env');
+  if (!sel.options.length) data.envs.forEach(e => sel.append(new Option(e.env, e.env)));
   const f = document.getElementById('filter');
   f.textContent = envFilter ? 'Showing ' + envFilter + ' ✕' : ''; f.classList.toggle('on', !!envFilter);
 
@@ -267,9 +295,9 @@ const drawer = document.getElementById('drawer');
 function openDrawer(build) { drawerView = build; build(); drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); }
 function closeDrawer() { drawerView = null; drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); }
 
-function chips(ids) {
+function chips(ids, env, back) {
   const box = el('div', 'chips');
-  ids.forEach(id => { const c = el('span', 'chip', id); c.title = 'Click to copy'; c.onclick = () => copy(id, 'Copied ' + id); box.append(c); });
+  ids.forEach(id => { const c = el('span', 'chip', id); c.title = 'Click to trace this document'; c.onclick = () => openTrace(env, id, back); box.append(c); });
   if (ids.length > 1) { const all = el('span', 'chip', 'copy all'); all.onclick = () => copy(ids.join('\n'), 'Copied ' + ids.length + ' ids'); box.append(all); }
   return box;
 }
@@ -288,6 +316,7 @@ function openIssue(key) {
      ['First seen', x.firstSeen ? when(x.firstSeen) + ' (' + ago(x.firstSeen) + ' ago)' : '–'],
      ['Last seen', x.lastSeen ? when(x.lastSeen) + ' (' + ago(x.lastSeen) + ' ago)' : '–']].forEach(([k, v]) => g.append(el('div', null, k), el('div', null, v)));
     drawer.append(g);
+    if (x.finding.firstStep) drawer.append(el('h4', null, 'First step'), el('div', 'box step', x.finding.firstStep));
     if (x.finding.detail) drawer.append(el('h4', null, 'Detail'), el('div', 'box', x.finding.detail));
     const links = x.finding.links || [];
     if (links.length) {
@@ -297,8 +326,8 @@ function openIssue(key) {
       drawer.append(box);
     }
     const ids = x.finding.sampleIds || [];
-    drawer.append(el('h4', null, 'Sample doc IDs (' + ids.length + ')'));
-    drawer.append(ids.length ? chips(ids) : el('div', 'muted', 'None for this kind of issue.'));
+    drawer.append(el('h4', null, 'Sample doc IDs (' + ids.length + ') · click one to trace it'));
+    drawer.append(ids.length ? chips(ids, x.env, () => openIssue(key)) : el('div', 'muted', 'None for this kind of issue.'));
 
     if (x.finding.severity === 'INFO') return;
     drawer.append(el('h4', null, 'Acknowledge'));
@@ -326,6 +355,96 @@ function openIssue(key) {
       drawer.append(form);
     }
   });
+}
+
+/* ---------- DocTrace ---------- */
+async function openTrace(env, id, back) {
+  drawerView = null;   // a trace is a snapshot: don't rebuild it on every refresh
+  // Never spin forever: show the seconds, give up after 45 s with a Retry button.
+  const waiting = el('p', 'muted', 'Tracing ' + id + ' in ' + env + '…');
+  drawer.replaceChildren(waiting);
+  drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false');
+  const started = Date.now();
+  const tick = setInterval(() => { waiting.textContent = 'Tracing ' + id + ' in ' + env + '… ' + Math.round((Date.now() - started) / 1000) + ' s'; }, 1000);
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 45000);
+  let t;
+  try {
+    const res = await fetch('api/trace?env=' + encodeURIComponent(env) + '&id=' + encodeURIComponent(id), { cache: 'no-store', signal: abort.signal });
+    t = await res.json();
+  } catch (e) {
+    t = { env, query: id, error: abort.signal.aborted
+      ? 'No answer in 45 s: ' + env + "'s Mongo or Grafana is slow right now. Try again in a minute."
+      : 'Trace request failed (is the watcher running?)' };
+  } finally { clearInterval(tick); clearTimeout(timer); }
+  const again = () => openTrace(env, id, back);
+  drawer.replaceChildren();
+  const close = el('button', 'close', '✕'); close.onclick = closeDrawer; drawer.append(close);
+  if (back) { const b = el('button', null, '← back'); b.onclick = back; drawer.append(b); }
+  drawer.append(el('h3', 'mono', t.doc ? t.doc.id : id));
+  if (t.error) {
+    const retry = el('button', null, 'Retry'); retry.onclick = again;
+    drawer.append(el('div', 'muted', env), el('div', 'box', t.error), retry); return;
+  }
+  const d = t.doc, s = t.summary;
+  drawer.append(el('div', 'muted', [t.env, d.client, d.model].filter(Boolean).join(' · ')));
+  drawer.append(el('div', 'box verdict ' + s.state, s.verdict));
+  if (s.firstStep) drawer.append(el('h4', null, 'First step'), el('div', 'box step', s.firstStep));
+  const g = el('div', 'grid');
+  const row = (k, v) => { if (v != null && v !== '') g.append(el('div', null, k), typeof v === 'string' ? el('div', null, v) : v); };
+  row('Status', d.status + (d.subStatus ? ' · ' + d.subStatus : '') + (d.active ? '' : ' (inactive)'));
+  row('Created', d.created ? when(d.created) + ' (' + ago(d.created) + ' ago)' : null);
+  row('Last change', d.lastModified ? when(d.lastModified) + ' (' + ago(d.lastModified) + ' ago)' : null);
+  if (d.requestId && d.requestId !== d.id) row('Request', el('div', 'mono', d.requestId));
+  if (d.parentId) { const p = el('span', 'chip', d.parentId); p.onclick = () => openTrace(t.env, d.parentId, again); row('Parent', p); }
+  if (d.stp != null) row('STP', d.stp ? 'yes' : 'no');
+  if (d.callbackOk != null) row('Callback', d.callbackOk ? 'delivered' : 'not delivered');
+  if (d.replayRequestedOn) row('Replayed', when(d.replayRequestedOn));
+  drawer.append(g);
+  if ((t.links || []).length) {
+    drawer.append(el('h4', null, 'Open in Grafana'));
+    const box = el('div', 'links');
+    t.links.forEach(l => { const a = el('a', 'glink', l.label + ' ↗'); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; box.append(a); });
+    drawer.append(box);
+  }
+  if ((t.matches || []).length > 1) {
+    drawer.append(el('h4', null, 'Documents in this request (' + t.matches.length + ')'));
+    drawer.append(chips(t.matches.map(m => m.id), t.env, again));
+  }
+  if ((t.children || []).length) {
+    drawer.append(el('h4', null, 'Children (' + t.children.length + ') · ' + Object.entries(t.childStatus).map(([k, v]) => k + ' ' + v).join(', ')));
+    const tb = el('table');
+    t.children.forEach(c => {
+      const tr = el('tr', 'clickable' + (c.status === 'PROCESSING_FAILED' ? ' fail' : ''));
+      tr.append(el('td', 'mono', c.id), el('td', null, c.status + (c.subStatus ? ' · ' + c.subStatus : '')), el('td', 'muted', c.lastModified ? ago(c.lastModified) + ' ago' : ''));
+      tr.onclick = () => openTrace(t.env, c.id, again); tb.append(tr);
+    });
+    drawer.append(tb);
+  }
+  // One row per step (and run): per-page steps are folded, e.g. "ConvertPdfToImageHandler · 104 pages".
+  drawer.append(el('h4', null, 'Timeline (' + t.timeline.length + ' steps · ' + t.auditRows + ' audit rows)'));
+  if (t.truncated) drawer.append(el('div', 'muted', 'Very long history: only the oldest ' + (t.auditRows - 1) + ' rows and the newest are shown.'));
+  if (!t.timeline.length) drawer.append(el('div', 'muted', 'No audit rows for this document.'));
+  else {
+    const dur = (ms) => ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : ms + ' ms';
+    const tb = el('table');
+    t.timeline.forEach(sg => {
+      const tr = el('tr', sg.failed ? 'fail' : '');
+      const many = sg.rows > 1;
+      const count = !many ? (sg.failed ? '' : sg.slowestPage || '') : sg.pages > 1 ? sg.pages + ' pages' : '× ' + sg.rows;
+      const what = el('td'); what.append(el('div', null, (sg.failed ? '✗ ' : '') + sg.module + (count ? ' · ' + count : '')
+        + (sg.failed && many ? ' · ' + sg.failed + ' failed' : '')));
+      sg.failures.forEach(f => what.append(el('div', 'muted', (f.page ? f.page + ': ' : '') + (f.errorCode ? f.errorCode + ': ' : '') + (f.error || 'failed'))));
+      if (sg.failed > sg.failures.length) what.append(el('div', 'muted', '+' + (sg.failed - sg.failures.length) + ' more failed'));
+      const at = el('td', 'muted nowrap', sg.from ? when(sg.from) : '');
+      if (sg.to && hhmm(sg.to) !== hhmm(sg.from)) at.append(el('div', null, '→ ' + hhmm(sg.to)));
+      const took = el('td', 'muted nowrap', sg.minMs == null ? '' : !many || sg.minMs === sg.maxMs ? dur(sg.maxMs) : dur(sg.minMs) + '–' + dur(sg.maxMs));
+      if (many && sg.avgMs != null && sg.minMs !== sg.maxMs) took.append(el('div', null, 'avg ' + dur(sg.avgMs)));
+      if (many && sg.slowestPage && sg.minMs !== sg.maxMs) took.append(el('div', null, 'slowest ' + sg.slowestPage));
+      tr.append(at, what, took);
+      tb.append(tr);
+    });
+    drawer.append(tb);
+  }
 }
 
 async function unack(key) {
@@ -364,6 +483,11 @@ function openHistory() {
 /* ---------- plumbing ---------- */
 document.getElementById('filter').onclick = () => { envFilter = null; render(); };
 document.getElementById('btn-history').onclick = openHistory;
+document.getElementById('trace-form').onsubmit = (e) => {
+  e.preventDefault();
+  const id = document.getElementById('trace-id').value.trim();
+  if (id) openTrace(document.getElementById('trace-env').value, id);
+};
 document.getElementById('since-start').onchange = (e) => { sinceStart = e.target.checked; store.set('since-start', sinceStart ? '1' : '0'); render(); };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 ['mousemove', 'keydown', 'click', 'touchstart'].forEach(ev => document.addEventListener(ev, () => lastInput = Date.now(), { passive: true }));
@@ -376,6 +500,24 @@ async function refresh() {
     lastOk = Date.now();
     render();
   } catch (e) { console.warn('refresh failed', e); }
+  refreshMongo();
+}
+
+/** The Mongo button's colour and label: worst status across prods, e.g. "Mongo · 1 critical". */
+async function refreshMongo() {
+  try {
+    const res = await fetch('api/mongo', { cache: 'no-store' });
+    if (!res.ok) return;
+    const envs = (await res.json()).envs;
+    const n = (st) => envs.filter(e => e.status === st).length;
+    const worst = n('CRITICAL') ? 'CRITICAL' : n('WARNING') ? 'WARNING' : envs.length && n('OK') === envs.length ? 'OK' : 'UNKNOWN';
+    const btn = document.getElementById('btn-mongo');
+    btn.className = worst;
+    const bad = [['CRITICAL', 'critical'], ['WARNING', 'warning']].filter(([st]) => n(st)).map(([st, l]) => n(st) + ' ' + l);
+    document.getElementById('mongo-label').textContent = 'Mongo health' + (bad.length ? ' · ' + bad.join(', ') : '');
+    btn.title = envs.filter(e => e.status === 'CRITICAL' || e.status === 'WARNING')
+      .map(e => e.env + ': ' + e.problems.join('; ')).join('\n') || 'Mongo health of every prod';
+  } catch (e) { /* the button just keeps its last state */ }
 }
 
 setInterval(() => {
@@ -388,6 +530,7 @@ setInterval(() => {
 refresh().then(() => {
   if (params.get('env')) { envFilter = params.get('env'); render(); }
   if (params.get('issue')) openIssue(params.get('issue'));
+  else if (params.get('trace') && params.get('trace').includes(':')) { const [e, ...rest] = params.get('trace').split(':'); openTrace(e, rest.join(':')); }
   else if (params.get('view') === 'history') openHistory();
 });
 setInterval(refresh, REFRESH_MS);

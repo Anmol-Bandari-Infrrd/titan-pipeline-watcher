@@ -43,6 +43,11 @@ public class LlmFailureCheck implements Check {
     }
 
     @Override
+    public boolean usesMongo() {
+        return true;
+    }
+
+    @Override
     public boolean appliesTo(EnvContext env) {
         return env.db() != null;
     }
@@ -67,8 +72,10 @@ public class LlmFailureCheck implements Check {
                         var model = String.valueOf(d.get("_id"));
                         findings.add(new Finding(Severity.CRITICAL, "LLM failing · " + model, failed,
                                 Math.round(100.0 * failed / total) + "% of " + total + " calls in 10 min", List.of(),
-                                GrafanaLinks.of(env, () -> env.grafana().lokiLink("llm-predictor errors (1h)",
-                                        "{instance=\"llm-predictor\"} |= \"ERROR\"", "now-1h", "now"))));
+                                GrafanaLinks.of(env, () -> env.grafana().logsLink("llm-predictor errors",
+                                        "core", "llm-predictor", "|= \"ERROR\"", now.minus(Duration.ofHours(1)), now)))
+                                .withFirstStep("Check the provider's status and rate limits. If the model has a fallback "
+                                        + "(llmConfig fallBackBot), make sure it's being used. A recent prompt/config change: roll it back."));
                     }
                 });
         double rate = totals[0] == 0 ? 0 : (double) totals[1] / totals[0];

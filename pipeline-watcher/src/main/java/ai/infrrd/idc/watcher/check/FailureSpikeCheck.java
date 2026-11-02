@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 import ai.infrrd.idc.watcher.check.CheckResult.Finding;
 import ai.infrrd.idc.watcher.check.CheckResult.Severity;
 import ai.infrrd.idc.watcher.config.WatcherProperties;
+import ai.infrrd.idc.watcher.env.AccountNames;
 import ai.infrrd.idc.watcher.env.EnvContext;
 
 import com.mongodb.client.MongoDatabase;
@@ -33,9 +34,11 @@ public class FailureSpikeCheck implements Check {
     private static final Duration WINDOW = Duration.ofMinutes(30);
 
     private final WatcherProperties props;
+    private final AccountNames names;
 
-    public FailureSpikeCheck(WatcherProperties props) {
+    public FailureSpikeCheck(WatcherProperties props, AccountNames names) {
         this.props = props;
+        this.names = names;
     }
 
     @Override
@@ -46,6 +49,11 @@ public class FailureSpikeCheck implements Check {
     @Override
     public Duration interval() {
         return Duration.ofMinutes(2);
+    }
+
+    @Override
+    public boolean usesMongo() {
+        return true;
     }
 
     @Override
@@ -66,13 +74,28 @@ public class FailureSpikeCheck implements Check {
             total += count;
             long base = baseline.getOrDefault(e.getKey(), 0L);
             if (count > t.failureMinCount() && count > t.failureSpikeFactor() * (base + 1)) {
-                findings.add(new Finding(Severity.CRITICAL, "Failure spike · customer " + DocQueries.shortId(e.getKey()),
-                        count, "last 30 min; same window yesterday: " + base, List.of(),
-                        GrafanaLinks.of(env, () -> env.grafana().lokiLink("Orchestrator errors (1h)",
-                                "{namespace=\"orch\", instance=\"orchestrator\"} |= \"ERROR\"", "now-1h", "now"))));
+                var failed = sampleFailed(env.db(), e.getKey(), now);
+                findings.add(new Finding(Severity.CRITICAL, "Failure spike · " + names.client(env, e.getKey()),
+                        count, "last 30 min; same window yesterday: " + base, failed,
+                        GrafanaLinks.docLinks(env, props.logNamespaces(), failed, "failed docs", now.minus(Duration.ofHours(1)), now))
+                        .withFirstStep("Trace one of the failed docs (click its ID) to see which module failed and why. "
+                                + "Then check that module's logs and whether a deploy or config change for this client just happened."));
             }
         }
         return new CheckResult(findings, Map.of("failed30m", (double) total));
+    }
+
+    /** A few of this client's latest failed docs, to trace. */
+    private List<String> sampleFailed(MongoDatabase db, String customerId, Instant now) {
+        return db.getCollection("document")
+                .find(Filters.and(Filters.eq("status", "PROCESSING_FAILED"),
+                        Filters.gte("lastModifiedDate", Date.from(now.minus(WINDOW))),
+                        Filters.eq("customerId", customerId)))
+                .projection(com.mongodb.client.model.Projections.include("_id"))
+                .limit(5)
+                .maxTime(DocQueries.MAX_TIME_SECONDS, TimeUnit.SECONDS)
+                .map(d -> String.valueOf(d.get("_id")))
+                .into(new ArrayList<>());
     }
 
     private Map<String, Long> failuresByCustomer(MongoDatabase db, Instant from, Instant to) {

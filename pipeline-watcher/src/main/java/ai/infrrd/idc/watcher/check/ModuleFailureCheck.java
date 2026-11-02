@@ -46,6 +46,11 @@ public class ModuleFailureCheck implements Check {
     }
 
     @Override
+    public boolean usesMongo() {
+        return true;
+    }
+
+    @Override
     public boolean appliesTo(EnvContext env) {
         return env.db() != null;
     }
@@ -75,9 +80,10 @@ public class ModuleFailureCheck implements Check {
                         findings.add(new Finding(Severity.WARNING, "Module failing · " + module, n,
                                 n + " failed audit rows across " + docs.size() + " docs in 15 min",
                                 docs.stream().limit(props.sampleSize()).toList(),
-                                GrafanaLinks.of(env, () -> env.grafana().lokiLink("Errors mentioning " + module + " (1h)",
-                                        "{" + GrafanaLinks.namespaces(props.logNamespaces()) + "} |= \"ERROR\" |= "
-                                                + GrafanaLinks.literal(module), "now-1h", "now"))));
+                                GrafanaLinks.docLinks(env, props.logNamespaces(), docs, module + " failed docs",
+                                        now.minus(Duration.ofHours(1)), now))
+                                .withFirstStep("Trace one of the docs (click its ID) to read the module's error. Check the module's "
+                                        + "pods and logs, and whether a deploy or config save came just before."));
                     }
                 });
         return new CheckResult(findings, Map.of("moduleFailures15m", (double) total[0]));

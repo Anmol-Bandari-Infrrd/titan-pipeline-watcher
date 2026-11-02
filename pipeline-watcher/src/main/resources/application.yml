@@ -50,7 +50,7 @@ watcher:
   # Logs check: app namespaces only ("base" is left out: its mongodb logs ~49k "error" lines/h on usprod).
   log-namespaces: [orch, core, prep, cidc, portal, correction, feedback]
   thresholds:
-    stuck-min-docs: 5          # more than N stuck docs at one stage
+    stuck-min-docs: 5          # more than N stuck docs at one stage: red row per stage (fewer: one amber row)
     failure-min-count: 5       # more than N failures in 30 min for one customer ...
     failure-spike-factor: 3    # ... and more than 3x (same window yesterday + 1)
     llm-failure-rate: 0.2      # more than 20% of a model's calls failing ...
@@ -60,6 +60,18 @@ watcher:
     pod-restarts: 3            # N+ restarts of one workload in 30 min
     heap-ratio: 0.9            # Java heap above 90% for 15 min
     new-error-min-count: 10    # an error not seen in 7 days, N+ times in 15 min
+    pvc-warn-ratio: 0.85       # volume (Mongo data disk etc.) used above 85% ...
+    pvc-crit-ratio: 0.90       # ... above 90%, or full within 7 days at its current growth
+    repl-lag-seconds: 30       # Mongo secondary behind the primary for 5 min
+    guard-lag-seconds: 60      # our own Mongo reads pause while lag stays above this for 3 min ...
+    guard-lock-queue: 50       # ... or this many ops stay queued on Mongo's global lock (10-20 s lag blips are normal)
+    intake-drop-ratio: 0.3     # a client's uploads in 2h below 30% of its usual (same 2h, last 3 weeks) ...
+    intake-min-baseline: 30    # ... when it usually sends at least 30 in that window
+  # New checks start silent: findings are listed as info only, never colour the board.
+  # Remove a check from this list once it has run quietly for ~2 weeks.
+  silent-checks: [intake]
+  # Kill switch: while this file exists, no check runs (create/delete it, or POST/DELETE /api/pause).
+  pause-file: ./pipeline-watcher.paused
 
   # Credentials reuse the env var names the MCP servers already use (MONGO_<ENV>_CONN, GRAFANA_*).
   # Grafana: set GRAFANA_<ENV>_TOKEN (service-account token, Viewer) when available; it replaces user/password.

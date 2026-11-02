@@ -83,13 +83,13 @@ public class PodCheck implements Check {
             flagged.add(workload(s));
             findings.add(new Finding(Severity.CRITICAL, "Crash loop · " + workload(s), Math.round(s.value()),
                     "pods in CrashLoopBackOff for 5 min (" + s.labels().get("namespace") + ")", List.of(),
-                    podLinks(env, s, restartsExpr(s))));
+                    podLinks(env, s, now)));
         });
         oom.forEach(s -> {
             flagged.add(workload(s));
             findings.add(new Finding(Severity.CRITICAL, "OOMKilled · " + workload(s), Math.round(s.value()),
                     "pods killed for memory in the last 30 min (" + s.labels().get("namespace") + ")", List.of(),
-                    podLinks(env, s, restartsExpr(s))));
+                    podLinks(env, s, now)));
         });
         double totalRestarts = 0;
         for (var s : restarts) {
@@ -97,37 +97,40 @@ public class PodCheck implements Check {
             if (!flagged.contains(workload(s))) { // already shown as crash loop / OOM
                 findings.add(new Finding(Severity.WARNING, "Restarting · " + workload(s), Math.round(s.value()),
                         "restarts in the last 30 min (" + s.labels().get("namespace") + ")", List.of(),
-                        podLinks(env, s, restartsExpr(s))));
+                        podLinks(env, s, now)));
             }
         }
         heap.forEach(s -> findings.add(new Finding(Severity.WARNING, "Heap high · " + workload(s),
                 Math.round(s.value() * 100), "% Java heap used for 15 min (" + s.labels().get("namespace") + ")", List.of(),
-                podLinks(env, s, "sum by (pod) (jvm_memory_used_bytes{area=\"heap\"," + podSelector(s)
-                        + "}) / sum by (pod) (jvm_memory_max_bytes{area=\"heap\"," + podSelector(s) + "} > 0)"))));
+                podLinks(env, s, now))));
         unavailable.forEach(s -> findings.add(new Finding(Severity.WARNING, "Pods unavailable · " + s.labels().get("deployment"),
                 Math.round(s.value()), "replicas missing for 10 min (" + s.labels().get("namespace") + ")", List.of(),
-                GrafanaLinks.of(env, () -> env.grafana().promLink("Missing replicas (6h)",
-                        "kube_deployment_status_replicas_unavailable{namespace=" + GrafanaLinks.literal(s.labels().get("namespace"))
-                                + ",deployment=" + GrafanaLinks.literal(s.labels().get("deployment")) + "}", "now-6h", "now")))));
+                GrafanaLinks.of(env, () -> env.grafana().logsLink("Logs & restarts of " + s.labels().get("deployment") + "",
+                        s.labels().get("namespace"), s.labels().get("deployment"), "", now.minus(Duration.ofHours(6)), now)))));
 
-        return new CheckResult(findings, Map.of("podRestarts30m", totalRestarts));
+        return new CheckResult(findings.stream().map(f -> f.withFirstStep(firstStep(f.title()))).toList(),
+                Map.of("podRestarts30m", totalRestarts));
     }
 
-    /** Pods of this workload: "<workload>-<hash>-<id>" for deployments, or exactly "<workload>" for StatefulSets. */
-    private static String podSelector(GrafanaClient.Sample s) {
-        return "namespace=" + GrafanaLinks.literal(s.labels().get("namespace"))
-                + ",pod=~" + GrafanaLinks.literal(workload(s).replace(".", "\\.") + "(-.*)?");
+    static String firstStep(String title) {
+        if (title.startsWith("OOMKilled")) {
+            return "Out of memory: check for a very large doc or a leak in the logs before the kill; raise the memory limit "
+                    + "(values PR) if it's simply too small. A new image just before it: roll back.";
+        }
+        if (title.startsWith("Crash loop") || title.startsWith("Restarting")) {
+            return "Read the last log lines before each restart (Logs link). A new image or config just before it: roll back. "
+                    + "In-flight messages go back on the queue, so docs aren't lost.";
+        }
+        if (title.startsWith("Heap high")) {
+            return "Close to an OutOfMemoryError: look for a large doc or a leak; restart by runbook if it's stuck in GC.";
+        }
+        return "Check why pods can't start: image pull, no node capacity, failing readiness probe (Kubernetes events / logs).";
     }
 
-    private static String restartsExpr(GrafanaClient.Sample s) {
-        return "sum by (pod) (increase(kube_pod_container_status_restarts_total{" + podSelector(s) + "}[30m]))";
-    }
-
-    /** A metrics link (what triggered the finding) + the workload's logs. */
-    private static List<CheckResult.Link> podLinks(EnvContext env, GrafanaClient.Sample s, String promQl) {
-        return GrafanaLinks.of(env,
-                () -> env.grafana().promLink("Metrics in Grafana (6h)", promQl, "now-6h", "now"),
-                () -> env.grafana().lokiLink("Logs of " + workload(s) + " (1h)", "{" + podSelector(s) + "}", "now-1h", "now"));
+    /** The workload on the Logs dashboard: its logs plus restart, CPU and memory panels. */
+    private static List<CheckResult.Link> podLinks(EnvContext env, GrafanaClient.Sample s, Instant now) {
+        return GrafanaLinks.of(env, () -> env.grafana().logsLink("Logs & restarts of " + workload(s) + "",
+                s.labels().get("namespace"), workload(s), "", now.minus(Duration.ofHours(6)), now));
     }
 
     /**

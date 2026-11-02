@@ -19,6 +19,10 @@ public record WatcherProperties(
         List<String> podNamespaces,
         /* Kubernetes namespaces whose ERROR logs are read by the logs check. */
         List<String> logNamespaces,
+        /* Checks whose findings are shown as INFO only (new rules start here until they prove quiet). */
+        List<String> silentChecks,
+        /* While this file exists no check runs (kill switch). Create/delete it by hand or via /api/pause. */
+        String pauseFile,
         Thresholds thresholds) {
 
     /**
@@ -52,7 +56,21 @@ public record WatcherProperties(
             int queueBacklog,
             int podRestarts,
             double heapRatio,
-            int newErrorMinCount) {
+            int newErrorMinCount,
+            double pvcWarnRatio,
+            double pvcCritRatio,
+            int replLagSeconds,
+            /* Mongo-reading checks pause while replication lag or the lock queue is above these. */
+            int guardLagSeconds,
+            int guardLockQueue,
+            /* Uploads in the last 2h below this fraction of the usual (median of the same 2h, last 3 weeks) ... */
+            double intakeDropRatio,
+            /* ... when the usual is at least this many uploads. */
+            int intakeMinBaseline) {
+    }
+
+    public boolean silent(String check) {
+        return silentChecks != null && silentChecks.contains(check);
     }
 
     public int stuckMinutesFor(String stage) {

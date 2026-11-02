@@ -45,6 +45,11 @@ public class SlaRiskCheck implements Check {
     }
 
     @Override
+    public boolean usesMongo() {
+        return true;
+    }
+
+    @Override
     public boolean appliesTo(EnvContext env) {
         var key = env.config().slaDueDateParam();
         return env.db() != null && key != null && !key.isBlank();
@@ -73,9 +78,10 @@ public class SlaRiskCheck implements Check {
                 : List.of(new Finding(Severity.WARNING, "Docs at SLA risk", atRisk.size(),
                         "past " + Math.round(props.slaRiskFraction() * 100) + "% of due-date window, still in pipeline",
                         atRisk.stream().limit(props.sampleSize()).toList(),
-                        GrafanaLinks.of(env, () -> env.grafana().lokiLink("Logs of the first at-risk doc",
-                                "{" + GrafanaLinks.namespaces(props.logNamespaces()) + "} |= " + GrafanaLinks.literal(atRisk.get(0)),
-                                "now-24h", "now"))));
+                        GrafanaLinks.docLinks(env, props.logNamespaces(), List.of(atRisk.get(0)), "first at-risk doc",
+                                now.minus(Duration.ofHours(24)), now))
+                        .withFirstStep("Trace the first doc to see where it waits and fix that first. "
+                                + "If the due date will still be missed, CS tells the client (with the affected count)."));
         return new CheckResult(findings, Map.of("slaRisk", (double) atRisk.size()));
     }
 

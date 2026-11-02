@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 import ai.infrrd.idc.watcher.check.CheckResult.Finding;
 import ai.infrrd.idc.watcher.check.CheckResult.Severity;
 import ai.infrrd.idc.watcher.config.WatcherProperties;
+import ai.infrrd.idc.watcher.env.AccountNames;
 import ai.infrrd.idc.watcher.env.EnvContext;
 
 import com.mongodb.client.MongoDatabase;
@@ -42,15 +43,21 @@ public class StuckDocsCheck implements Check {
     private final WatcherProperties props;
     private final DocQueries queries;
     private final StuckRule rule;
+    private final AccountNames names;
 
-    public StuckDocsCheck(WatcherProperties props, DocQueries queries) {
+    public StuckDocsCheck(WatcherProperties props, DocQueries queries, AccountNames names) {
         this.props = props;
         this.queries = queries;
         this.rule = new StuckRule(props);
+        this.names = names;
     }
 
-    private record Stuck(String id, String stage, long idleMinutes) {
+    private record Stuck(String id, String stage, long idleMinutes, String customerId) {
     }
+
+    static final String FIRST_STEP = "Trace the oldest doc (click its ID) to see the stage it waits at. Check that stage's "
+            + "service: pods running, its queue has consumers (see Queues / Pods issues for this env). Docs resume on their own "
+            + "once consumers return; replay only by runbook (not in review, < 14 days old, max 50 per batch).";
 
     @Override
     public String name() {
@@ -60,6 +67,11 @@ public class StuckDocsCheck implements Check {
     @Override
     public Duration interval() {
         return Duration.ofMinutes(5);
+    }
+
+    @Override
+    public boolean usesMongo() {
+        return true;
     }
 
     @Override
@@ -75,7 +87,7 @@ public class StuckDocsCheck implements Check {
 
         var candidates = db.getCollection("document")
                 .find(queries.inPipelineLeafDocs(db, from, to))
-                .projection(Projections.include("parentDocumentId", "lastModifiedDate"))
+                .projection(Projections.include("parentDocumentId", "lastModifiedDate", "customerId"))
                 .sort(Sorts.ascending("lastModifiedDate"))
                 .limit(MAX_CANDIDATES)
                 .maxTime(DocQueries.MAX_TIME_SECONDS, TimeUnit.SECONDS)
@@ -92,7 +104,7 @@ public class StuckDocsCheck implements Check {
             var id = doc.getString("_id");
             var verdict = rule.evaluate(DocQueries.toInstant(doc.getDate("lastModifiedDate")), latestAudit(db, id), now);
             if (verdict.stuck()) {
-                stuck.add(new Stuck(id, verdict.stage(), verdict.idleMinutes()));
+                stuck.add(new Stuck(id, verdict.stage(), verdict.idleMinutes(), doc.getString("customerId")));
                 var parent = doc.getString("parentDocumentId");
                 if (parent != null) {
                     parentOf.put(id, parent);
@@ -110,20 +122,55 @@ public class StuckDocsCheck implements Check {
         Map<String, List<Stuck>> byStage = new TreeMap<>();
         stuck.forEach(s -> byStage.computeIfAbsent(s.stage(), k -> new ArrayList<>()).add(s));
         var findings = new ArrayList<Finding>();
+        // Many stuck at one stage: one red row per stage.
+        var lonely = new ArrayList<Stuck>();
         byStage.forEach((stage, docs) -> {
+            docs.sort(Comparator.comparingLong(Stuck::idleMinutes).reversed());
             if (docs.size() > props.thresholds().stuckMinDocs()) {
-                docs.sort(Comparator.comparingLong(Stuck::idleMinutes).reversed());
-                var oldest = docs.get(0);
-                var range = GrafanaLinks.around(now.minus(Duration.ofMinutes(oldest.idleMinutes())), now);
-                findings.add(new Finding(Severity.CRITICAL, "Docs stuck at " + stage, docs.size(),
-                        "oldest idle " + oldest.idleMinutes() + " min" + (partial ? " (partial scan)" : ""),
-                        docs.stream().limit(props.sampleSize()).map(Stuck::id).toList(),
-                        GrafanaLinks.of(env, () -> env.grafana().lokiLink("Logs of the oldest stuck doc",
-                                "{" + GrafanaLinks.namespaces(props.logNamespaces()) + "} |= " + GrafanaLinks.literal(oldest.id()),
-                                range[0], range[1]))));
+                findings.add(stuckFinding(env, Severity.CRITICAL, "Docs stuck at " + stage, docs, partial, now));
+            } else {
+                lonely.addAll(docs);
             }
         });
+        // Even one stuck doc is worth a look (2026-11-02; before, a few were hidden until idle 4 h). One amber row
+        // per env, not per stage: one row per stage was noisy (euprod 2026-10-28: 6 rows for one test client).
+        if (!lonely.isEmpty()) {
+            lonely.sort(Comparator.comparingLong(Stuck::idleMinutes).reversed());
+            var stages = new TreeMap<String, Integer>();
+            lonely.forEach(d -> stages.merge(d.stage(), 1, Integer::sum));
+            var f = stuckFinding(env, Severity.WARNING, "Docs stuck", lonely, partial, now);
+            var where = "at " + stages.entrySet().stream().map(e -> e.getKey() + " " + e.getValue())
+                    .collect(java.util.stream.Collectors.joining(", "));
+            findings.add(new Finding(f.severity(), f.title(), f.count(), where + " · " + f.detail(), f.sampleIds(), f.links(), f.firstStep()));
+        }
         return findings;
+    }
+
+    /** {@code docs} sorted oldest first. */
+    private Finding stuckFinding(EnvContext env, Severity severity, String title, List<Stuck> docs, boolean partial, Instant now) {
+        var oldest = docs.get(0);
+        var range = GrafanaLinks.around(now.minus(Duration.ofMinutes(oldest.idleMinutes())), now);
+        return new Finding(severity, title, docs.size(),
+                "oldest idle " + idle(oldest.idleMinutes()) + " · " + clients(env, docs) + (partial ? " (partial scan)" : ""),
+                docs.stream().limit(props.sampleSize()).map(Stuck::id).toList(),
+                GrafanaLinks.docLinks(env, props.logNamespaces(), List.of(oldest.id()), "oldest stuck doc", range[0], range[1]))
+                .withFirstStep(FIRST_STEP);
+    }
+
+    /** "clients: Sedgwick-Vail 12, Acme 3" (top 3 by stuck docs). */
+    private String clients(EnvContext env, List<Stuck> docs) {
+        var byClient = new java.util.HashMap<String, Integer>();
+        docs.forEach(d -> byClient.merge(names.client(env, d.customerId()), 1, Integer::sum));
+        return "clients: " + byClient.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(3).map(e -> e.getKey() + " " + e.getValue())
+                .collect(java.util.stream.Collectors.joining(", "))
+                + (byClient.size() > 3 ? " +" + (byClient.size() - 3) + " more" : "");
+    }
+
+    /** "45 min", "5 h", "3 d 4 h". */
+    public static String idle(long minutes) {
+        return minutes < 120 ? minutes + " min" : minutes < 2880 ? minutes / 60 + " h" : minutes / 1440 + " d " + (minutes % 1440) / 60 + " h";
     }
 
     /** audit has a documentId index; sorting one doc's rows in memory is cheap. */
