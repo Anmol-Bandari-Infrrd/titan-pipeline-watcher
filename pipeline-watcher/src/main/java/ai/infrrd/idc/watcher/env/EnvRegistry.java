@@ -49,6 +49,16 @@ public class EnvRegistry {
         return envs;
     }
 
+    /** Only secondaries; a URI that reaches only the primary fails (board: "Mongo address is the primary"). */
+    public static final com.mongodb.selector.ServerSelector SECONDARY_ONLY = new com.mongodb.selector.ServerSelector() {
+        @Override
+        public List<com.mongodb.connection.ServerDescription> select(com.mongodb.connection.ClusterDescription cluster) {
+            return cluster.getServerDescriptions().stream()
+                    .filter(s -> s.getType() == com.mongodb.connection.ServerType.REPLICA_SET_SECONDARY).toList();
+        }
+
+    };
+
     private com.mongodb.client.MongoDatabase connect(String env, String uri) {
         var cs = new ConnectionString(uri);
         var settings = MongoClientSettings.builder()
@@ -58,7 +68,10 @@ public class EnvRegistry {
                 // silently read from the primary while it is down, so fail instead (env shows unreachable).
                 // A secondary lagging more than 2 min is skipped too.
                 .readPreference(ReadPreference.secondary(120, TimeUnit.SECONDS))
-                .applyToClusterSettings(b -> b.serverSelectionTimeout(15, TimeUnit.SECONDS))
+                // ... but with directConnection=true (every prod URI: the replica set's own host names only resolve
+                // inside the cluster) the driver ignores the read preference and reads whatever server the address
+                // points at, which can be the primary (rkt1prod 2026-11-03). This filter applies in every mode.
+                .applyToClusterSettings(b -> b.serverSelectionTimeout(15, TimeUnit.SECONDS).serverSelector(SECONDARY_ONLY))
                 .applyToSocketSettings(b -> b.connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS))
                 .applyToConnectionPoolSettings(b -> b.maxSize(5))
                 .build();

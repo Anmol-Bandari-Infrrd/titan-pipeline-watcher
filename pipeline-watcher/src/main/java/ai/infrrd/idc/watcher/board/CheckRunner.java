@@ -147,16 +147,21 @@ public class CheckRunner {
             }
             failuresInARow.merge(key, 1, Integer::sum);
             board.failure(env.name(), check.name(), shortError(e), Instant.now());
-            log.warn("{} failed after {} ms: {}", key, System.currentTimeMillis() - started, e.toString());
+            log.warn("{} failed after {} ms: {}", key, System.currentTimeMillis() - started, scrub(e.toString()));
         } finally {
             running.remove(key);
         }
     }
 
     /** Shown on the TV: must be short and must never contain credentials or usernames. */
-    static String shortError(Exception e) {
+    public static String shortError(Exception e) {
         if (e instanceof MongoSecurityException) {
             return "Mongo login failed";
+        }
+        // The secondary-only filter (EnvRegistry) refused the one server the URI reaches: it's the primary.
+        if (e instanceof MongoTimeoutException && String.valueOf(e.getMessage()).contains("type=REPLICA_SET_PRIMARY")
+                && !String.valueOf(e.getMessage()).contains("type=REPLICA_SET_SECONDARY")) {
+            return "Mongo address is the primary: reads refused, set a secondary's address";
         }
         if (e instanceof MongoTimeoutException) {
             return "Mongo unreachable (timeout)";
@@ -164,9 +169,13 @@ public class CheckRunner {
         if (e instanceof MongoException && String.valueOf(e.getMessage()).contains("Connection pool")) {
             return "Mongo connection failed";
         }
-        var msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-        msg = msg.replaceAll("MongoCredential\\{[^}]*}", "<credential>").replaceAll("://[^@/\\s]+@", "://<credential>@");
+        var msg = scrub(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         return msg.length() > 160 ? msg.substring(0, 160) + "…" : msg;
+    }
+
+    /** Usernames out of logs too (the driver's MongoSecurityException names the user). */
+    static String scrub(String s) {
+        return s.replaceAll("MongoCredential\\{[^}]*}", "<credential>").replaceAll("://[^@/\\s]+@", "://<credential>@");
     }
 
     @PreDestroy

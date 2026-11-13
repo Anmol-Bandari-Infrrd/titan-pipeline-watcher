@@ -221,6 +221,14 @@ public class StatusBoard {
                 s.result().findings().forEach(f -> findings.add(issue(env, s.check(), f)));
             } else {
                 failingChecks.add(s);
+                // Keep what it last found: an issue must not vanish just because the check can't run right now
+                // (2026-11-03: "Firing now" rows disappeared during Grafana / Mongo outages, then came back).
+                if (s.result() != null && s.lastSuccess() != null) {
+                    long min = java.time.Duration.between(s.lastSuccess(), Instant.now()).toMinutes();
+                    var note = " · last confirmed " + min + " min ago (check failing now)";
+                    s.result().findings().forEach(f -> findings.add(issue(env, s.check(), new Finding(f.severity(), f.title(),
+                            f.count(), f.detail() + note, f.sampleIds(), f.links(), f.firstStep()))));
+                }
             }
         }
         int failing = failingChecks.size();

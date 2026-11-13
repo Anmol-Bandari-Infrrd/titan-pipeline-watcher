@@ -72,8 +72,11 @@ public class LlmFailureCheck implements Check {
                         var model = String.valueOf(d.get("_id"));
                         findings.add(new Finding(Severity.CRITICAL, "LLM failing · " + model, failed,
                                 Math.round(100.0 * failed / total) + "% of " + total + " calls in 10 min", List.of(),
-                                GrafanaLinks.of(env, () -> env.grafana().logsLink("llm-predictor errors",
-                                        "core", "llm-predictor", "|= \"ERROR\"", now.minus(Duration.ofHours(1)), now)))
+                                // The service that logged the model's name, not a fixed one: several services call
+                                // LLMs (euprod 2026-11-03: titan-llm-ntp-extractor's Vertex calls were denied while
+                                // the old llm-predictor link showed no errors).
+                                GrafanaLinks.docLinks(env, props.logNamespaces(), List.of(model), model + " calls",
+                                        now.minus(Duration.ofHours(1)), now))
                                 .withFirstStep("Check the provider's status and rate limits. If the model has a fallback "
                                         + "(llmConfig fallBackBot), make sure it's being used. A recent prompt/config change: roll it back."));
                     }

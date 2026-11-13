@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mongo Indexes</title>
+<style>
+  :root {
+    --bg: #0b0e13; --panel: #141922; --panel2: #1a2029; --line: #232b38; --text: #e6e9ef; --muted: #8a94a6;
+    --ok: #2fbf71; --warn: #f0a33a; --crit: #ef4b4b; --grey: #5b6474; --info: #5b8def;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+  body { padding: 20px 16px; max-width: 1700px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { margin: 0; font-size: 24px; font-weight: 600; }
+  h2 { font-size: 17px; font-weight: 600; margin: 26px 0 8px; }
+  a.back { color: var(--text); text-decoration: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font-size: 14px; }
+  a.back:hover { border-color: var(--muted); }
+  .spacer { flex: 1; }
+  .muted { color: var(--muted); }
+  #stale { display: none; background: var(--crit); color: #fff; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 14px; }
+  #envs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .env { background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--grey); border-radius: 8px; padding: 10px 12px; cursor: pointer; font-size: 13px; min-width: 0; }
+  .env.sel { border-color: var(--info); border-left-color: var(--info); }
+  .env.err { border-left-color: var(--warn); }
+  .env b { font-size: 16px; display: block; margin-bottom: 4px; }
+  .env .w { color: var(--warn); }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  .controls input, .controls select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 14px; }
+  .controls input { flex: 1; min-width: 180px; }
+  .usage { font-size: 13px; padding: 8px 10px; border-radius: 6px; background: var(--panel); border-left: 3px solid var(--info); margin: 6px 0; }
+  .usage.off { border-left-color: var(--warn); }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  td.k { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
+  td.n { text-align: right; white-space: nowrap; }
+  tr.first td { border-top: 1px solid var(--muted); }
+  .tag { font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px; background: var(--panel2); color: var(--muted); white-space: nowrap; }
+  .tag.UNUSED { background: var(--crit); color: #fff; } .tag.TOO_EARLY { color: var(--warn); } .tag.USED { color: var(--ok); } .tag.KEEP { color: var(--info); }
+  .miss { color: var(--warn); }
+  .empty { color: var(--muted); padding: 10px 0; font-size: 14px; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 18px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="./">← Pipeline Watch</a>
+  <a class="back" href="mongo.html">Mongo health</a>
+  <h1>Mongo indexes</h1>
+  <span class="spacer"></span>
+  <div id="stale">Data is stale — watcher not responding</div>
+  <span id="updated" class="muted"></span>
+</header>
+
+<div id="envs"></div>
+
+<h2>Differences between prods</h2>
+<p class="muted" style="margin:0 0 6px;font-size:13px">Indexes (same keys and options) that some prods have on a collection and others with that collection don't. Often a missed index migration.</p>
+<div class="controls"><input id="dq" placeholder="Filter by collection or keys"></div>
+<div class="scroll"><table id="drift"></table></div>
+
+<h2 id="idx-title">Indexes</h2>
+<div id="usage" class="usage"></div>
+<div class="controls">
+  <input id="q" placeholder="Filter by collection, index name or keys">
+  <select id="show">
+    <option value="all">All indexes</option>
+    <option value="unused">Unused only</option>
+    <option value="big">Largest first</option>
+  </select>
+</div>
+<div class="scroll"><table id="idx"></table></div>
+
+<p class="note">
+  Read from each prod's Mongo secondary every 6 h (index list and sizes: metadata only), so opening this page adds no load.
+  <b>Unused</b> needs per-index counters from all members, which come from the Mongo exporter in Prometheus. Counters restart with Mongo,
+  so an index is called unused only after 30+ days of counting with zero reads (<b>too early</b> before that).
+  <b>Keep</b>: <code>_id</code>, unique and TTL indexes, which work without being read. This page only suggests: dropping an index is a
+  decision with DevOps, after checking the code and rare jobs (monthly reports) that use it.
+</p>
+<script>
+const REFRESH_MS = 60000, STALE_MS = 5 * 60000;
+let data = null, selected = null, lastOk = 0;
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const size = (b) => b == null ? '–' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? Math.round(b / 1e3) + ' KB' : b + ' B';
+const num = (v) => v == null ? '–' : Number(v).toLocaleString();
+const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+const LABEL = { USED: 'used', UNUSED: 'unused', TOO_EARLY: 'too early', KEEP: 'keep', UNKNOWN: 'unknown' };
+try { selected = localStorage.getItem('idx-env'); } catch (e) { /* private window */ }
+
+function head(table, cols) { const tr = el('tr'); cols.forEach(c => tr.append(el('th', null, c))); table.replaceChildren(tr); }
+function td(tr, text, cls) { tr.append(el('td', cls || null, text)); }
+
+function renderEnvs() {
+  $('envs').replaceChildren(...data.envs.map(e => {
+    const idx = e.collections.flatMap(c => c.indexes), unused = idx.filter(i => i.verdict === 'UNUSED');
+    const total = e.collections.reduce((s, c) => s + (c.indexBytes || 0), 0);
+    const card = el('div', 'env' + (e.env === selected ? ' sel' : '') + (e.error ? ' err' : ''));
+    card.append(el('b', null, e.env));
+    card.append(el('div', null, e.collections.length + ' collections · ' + idx.length + ' indexes · ' + size(total)));
+    card.append(el('div', unused.length ? 'w' : 'muted', unused.length ? unused.length + ' unused (' + size(unused.reduce((s, i) => s + (i.sizeBytes || 0), 0)) + ')' : 'unused: ' + (e.countingSince ? 'none' : 'unknown')));
+    card.append(el('div', 'muted', 'read ' + ago(e.at)));
+    if (e.error) card.append(el('div', 'w', 'Last read failed: ' + e.error));
+    card.onclick = () => { selected = e.env; try { localStorage.setItem('idx-env', selected); } catch (x) { /* ignore */ } render(); };
+    return card;
+  }));
+}
+
+function renderDrift() {
+  const q = $('dq').value.trim().toLowerCase();
+  const rows = data.drift.filter(d => !q || (d.collection + ' ' + d.index).toLowerCase().includes(q));
+  const t = $('drift');
+  head(t, ['Collection', 'Index (keys and options)', 'Has it', 'Missing']);
+  if (!rows.length) { const tr = el('tr'); tr.append(el('td', 'empty', data.envs.length < 2 ? 'Needs data from 2+ prods.' : 'No differences.')); t.append(tr); return; }
+  rows.forEach(d => { const tr = el('tr'); td(tr, d.collection); td(tr, d.index, 'k'); td(tr, d.presentIn.join(', ')); td(tr, d.missingIn.join(', '), 'miss'); t.append(tr); });
+}
+
+function renderIndexes() {
+  const e = data.envs.find(x => x.env === selected);
+  const t = $('idx');
+  $('idx-title').textContent = 'Indexes' + (e ? ' · ' + e.env : '');
+  if (!e) { $('usage').textContent = 'Pick a prod above.'; t.replaceChildren(); return; }
+  $('usage').className = 'usage' + (e.countingSince ? '' : ' off');
+  $('usage').textContent = 'Usage: ' + (e.usage || '–') + (e.countingSince ? ' (' + new Date(e.countingSince).toLocaleDateString() + ')' : '')
+    + (e.truncated ? ' · Only the first 500 collections are listed.' : '');
+  const q = $('q').value.trim().toLowerCase(), show = $('show').value;
+  let rows = e.collections.flatMap(c => c.indexes.map(i => ({ c, i })))
+    .filter(({ c, i }) => !q || (c.name + ' ' + i.name + ' ' + i.keys).toLowerCase().includes(q))
+    .filter(({ i }) => show !== 'unused' || i.verdict === 'UNUSED');
+  if (show !== 'all') rows.sort((a, b) => (b.i.sizeBytes || 0) - (a.i.sizeBytes || 0));
+  head(t, ['Collection', 'Docs', 'Index', 'Keys', 'Options', 'Size', 'Reads', 'Verdict']);
+  if (!rows.length) { const tr = el('tr'); tr.append(el('td', 'empty', show === 'unused' ? 'No unused indexes' + (e.countingSince ? '.' : ' (usage not available).') : 'Nothing matches.')); t.append(tr); return; }
+  let prev = null;
+  rows.slice(0, 3000).forEach(({ c, i }) => {
+    const first = show === 'all' && c !== prev, tr = el('tr', first ? 'first' : null);
+    td(tr, show !== 'all' || first ? c.name : ''); td(tr, show !== 'all' || first ? num(c.docs) : '', 'n');
+    td(tr, i.name, 'k'); td(tr, i.keys, 'k');
+    td(tr, [i.unique && 'unique', i.sparse && 'sparse', i.ttl && 'TTL', i.partial && 'partial ' + i.partial].filter(Boolean).join(' · '), 'k');
+    td(tr, size(i.sizeBytes), 'n'); td(tr, num(i.ops), 'n');
+    const v = el('td'); v.append(el('span', 'tag ' + i.verdict, LABEL[i.verdict])); tr.append(v);
+    t.append(tr); prev = c;
+  });
+}
+
+function render() { if (!data) return; renderEnvs(); renderDrift(); renderIndexes(); }
+
+async function refresh() {
+  try {
+    const res = await fetch('api/indexes', { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    data = await res.json();
+    lastOk = Date.now();
+    if (!data.envs.some(e => e.env === selected)) selected = data.envs.length ? data.envs[0].env : null;
+    render();
+    $('updated').textContent = data.envs.length ? 'updated ' + new Date(data.generatedAt).toLocaleTimeString() : 'no data yet (first read within ~30 min of a restart)';
+  } catch (e) { /* keep the last view; the stale banner shows if this lasts */ }
+  $('stale').style.display = lastOk && Date.now() - lastOk > STALE_MS ? 'block' : 'none';
+}
+$('q').oninput = renderIndexes; $('show').onchange = renderIndexes; $('dq').oninput = renderDrift;
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

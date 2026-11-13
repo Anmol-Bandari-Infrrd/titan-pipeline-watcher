@@ -26,4 +26,15 @@ class CheckRunnerTest {
         var msg = CheckRunner.shortError(e);
         assertEquals(false, msg.contains("secret") || msg.contains("rohan") || msg.contains("userName"));
     }
+
+    @Test
+    void anAddressThatReachesOnlyThePrimaryIsNamed() {
+        // The driver's message when the secondary-only filter refuses the one server a direct connection reaches.
+        var primaryOnly = new com.mongodb.MongoTimeoutException("Timed out while waiting for a server that matches "
+                + "ReadPreferenceServerSelector{...}. Client view of cluster state is {type=REPLICA_SET, servers=[{address=h:28000, "
+                + "type=REPLICA_SET_PRIMARY, roundTripTime=1.2 ms, state=CONNECTED}]");
+        assertEquals("Mongo address is the primary: reads refused, set a secondary's address", CheckRunner.shortError(primaryOnly));
+        var down = new com.mongodb.MongoTimeoutException("Timed out ... servers=[{address=h:28000, type=UNKNOWN, state=CONNECTING}]");
+        assertEquals("Mongo unreachable (timeout)", CheckRunner.shortError(down));
+    }
 }

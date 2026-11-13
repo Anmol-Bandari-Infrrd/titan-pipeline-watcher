@@ -120,7 +120,7 @@ public class DocTracer {
         try {
             return run(env, id, now);
         } catch (RuntimeException e) {
-            return Trace.error(envName, id, "Trace failed: " + e.getClass().getSimpleName());
+            return Trace.error(envName, id, "Trace failed: " + ai.infrrd.idc.watcher.board.CheckRunner.shortError(e));
         }
     }
 

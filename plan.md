@@ -27,12 +27,12 @@ For each prod it looks in two places:
 
 - Every **15 seconds** it checks which tests are due and runs them.
 - Each test has its own timer: every **1, 2, 5 or 15 minutes** (see below).
-- 12 tests × 9 prods = 108 tests, spread out so they don't all hit a prod at once.
+- 14 tests × 9 prods = 126 tests, spread out so they don't all hit a prod at once.
 - Results are kept in memory. The screen refreshes every **30 seconds**.
 
 ---
 
-## What it looks for (the 12 tests)
+## What it looks for (the 14 tests)
 
 🔴 = red (critical) · 🟠 = amber (warning) · ⚪ = info only (never colours the screen)
 
@@ -52,6 +52,8 @@ For each prod it looks in two places:
 | 10 | Mongo health | 1 min | Prometheus | Mongo's copy is far behind or missing, or Mongo is overloaded |
 | 11 | Mongo slow queries | 15 min | Loki | Slow database queries jumped compared with yesterday and last week |
 | 12 | Intake | 15 min | Mongo | A client stopped sending documents |
+| 13 | Platform drops | 5 min | Mongo | A doc failed because a pod crashed mid-way (safe to replay) |
+| 14 | Mongo indexes | 6 h | Mongo + Prometheus | Page only: every index per prod, differences between prods, unused indexes |
 
 The exact rules for each are below.
 
@@ -305,6 +307,20 @@ than 28.5 (i.e. 28 or less) this Monday.
 **Silent mode:** this test is new, so for now its rows show only as ⚪ "(silent mode, was warning)". Once it has run ~2 weeks
 without false alarms, it's removed from `silent-checks` and starts colouring the screen.
 
+### 13. Platform drops: "Did a crash make a good document fail?" (every 5 min, Mongo)
+
+- Failed audit rows in the **last 24 h** with **"Skipping redelivered message"** (a pod crashed and the job was re-sent),
+  for docs that are **still `PROCESSING_FAILED`**.
+- 🟠 "Docs dropped by the platform" from **1 doc**: the file was fine, so replay it.
+
+### 14. Mongo indexes (every 6 h, Mongo + Prometheus) · *page only, never on the board*
+
+- Lists every index of every collection per prod, with its size, on the **indexes page**.
+- Shows indexes that some prods have and others don't (same collection, same keys).
+- **Unused** = no reads for 30+ days, counted on all Mongo members. Those counts must come from the Mongo exporter,
+  which doesn't collect them yet (DevOps ask). Until then usage shows as "unknown". `_id`, unique and TTL indexes are
+  never called unused.
+
 ---
 
 ## What you see on the screen
@@ -319,7 +335,8 @@ without false alarms, it's removed from `silent-checks` and starts colouring the
   *"Stuck after GENIE_VISION for 5 d (limit 45 min)"* or *"Failed at CHKB: <error>"*.
 - **Acknowledge:** someone says "I'm on it" (name, reason, 1 h – 3 days). The problem stops colouring the screen, but
   **comes back** when the time is up, or if it gets worse (amber → red, or the count doubles).
-- **Resolved:** fixed problems stay listed for 24 hours.
+- **Resolved:** fixed problems stay listed for 24 hours. A problem only counts as fixed when its test runs fine and no
+  longer finds it. If the test itself can't run, the problem stays on screen marked "last confirmed N min ago".
 - If the screen can't reach the service for 3 minutes, it shows a red **"Data is stale"** banner.
 
 ---
