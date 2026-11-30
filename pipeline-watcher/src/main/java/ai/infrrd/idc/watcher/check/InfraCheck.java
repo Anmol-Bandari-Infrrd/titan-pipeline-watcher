@@ -128,15 +128,13 @@ public class InfraCheck implements Check {
                     .withFirstStep("The consumer throws while handling messages: check its logs for the exception."));
         }
 
-        // 401/403 jump vs the same 10 min last week: usually clients with expired keys, not us.
-        var auth = g.instantQuery("sum(increase(http_server_requests_seconds_count{status=~\"401|403\"}[10m]))");
+        // 401/403 jump vs the same 10 min last week, split by endpoint: a UI login (SAML) problem and a client's API key need
+        // different first steps (swbcprod 2026-11-16: 110 of 139 were /saml/user-details, a UI login session, not a client's key).
+        var authByUri = g.instantQuery("sum by (uri) (increase(http_server_requests_seconds_count{status=~\"401|403\"}[10m])) > 0");
         var authLastWeek = g.instantQuery("sum(increase(http_server_requests_seconds_count{status=~\"401|403\"}[10m] offset 1w))");
-        double authNow = auth.isEmpty() ? 0 : auth.get(0).value();
-        double authBefore = authLastWeek.isEmpty() ? 0 : authLastWeek.get(0).value();
-        if (authNow >= 50 && authNow > 3 * authBefore) {
-            findings.add(new Finding(Severity.WARNING, "401/403 spike", Math.round(authNow),
-                    "rejected requests in 10 min vs " + Math.round(authBefore) + " same time last week", List.of())
-                    .withFirstStep("Usually client side (expired API key / credentials). CS to contact the client; no platform change needed."));
+        var authSpike = authSpike(authByUri, authLastWeek.isEmpty() ? 0 : authLastWeek.get(0).value());
+        if (authSpike != null) {
+            findings.add(authSpike);
         }
 
         // INFO: CPU throttling > 25% for 15 min (excludes the mongo exporter's "metrics" container,
@@ -167,6 +165,29 @@ public class InfraCheck implements Check {
         }
 
         return new CheckResult(findings, Map.of());
+    }
+
+    /**
+     * 50+ rejected (401/403) requests in 10 min and more than 3× the same 10 min last week, else null. The detail names the top
+     * endpoints; the first step follows the top one (UI login vs API key). The title stays fixed so acks keep matching.
+     */
+    static Finding authSpike(List<Sample> byUri, double lastWeek) {
+        double now = byUri.stream().mapToDouble(Sample::value).sum();
+        if (now < 50 || now <= 3 * lastWeek) {
+            return null;
+        }
+        var top = byUri.stream().sorted((a, b) -> Double.compare(b.value(), a.value())).limit(3).toList();
+        var parts = top.stream().map(s -> s.labels().getOrDefault("uri", "?") + " " + Math.round(s.value())).toList();
+        String topUri = top.get(0).labels().getOrDefault("uri", "");
+        boolean uiLogin = topUri.startsWith("/saml") || topUri.contains("login") || topUri.startsWith("/metabase");
+        String step = uiLogin
+                ? "Mostly UI login (single sign-on) calls: a user's session expired or login is looping. Fine if it stops in ~30 min;"
+                        + " if users report they can't log in, check the SAML / identity provider setup (e.g. an expired certificate)."
+                : "Mostly API calls: usually a client using an expired API key / credentials. CS to contact the client; no platform change needed.";
+        return new Finding(Severity.WARNING, "401/403 spike", Math.round(now),
+                "rejected requests in 10 min vs " + Math.round(lastWeek) + " same time last week · top: " + String.join(", ", parts),
+                List.of())
+                .withFirstStep(step);
     }
 
     /** {@code percent} is the count shown on the board (0 = not over the warn level yet). */

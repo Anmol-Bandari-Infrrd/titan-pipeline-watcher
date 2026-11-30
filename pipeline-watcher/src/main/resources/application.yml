@@ -72,6 +72,29 @@ watcher:
   silent-checks: [intake]
   # Kill switch: while this file exists, no check runs (create/delete it, or POST/DELETE /api/pause).
   pause-file: ./pipeline-watcher.paused
+  # NTP page: each client's rate as the business defines it (queries from the account teams, 2026-11-16).
+  # Read hourly from the secondary, last 30 days by createdDate (UTC days unless timezone is set). Ids only, no credentials.
+  ntp-rates:
+    - name: Ascensus
+      env: usprod
+      method: ntp-flag
+      user-model-id: 09d91336-e06a-4d24-b623-c15bb69504e5
+    - name: SWBC Mortgage
+      env: swbcprod
+      method: no-correction
+      user-model-id: 726fd94e-1277-4000-9bb7-02e943fdcced
+      consumer-id: "InfrrdUser:14124a94-0de8-4c74-bfe9-2a921cb0dac2,KongUsername:bc46f469-bc13-4e8b-88b4-6feccafc4735"
+    - name: SWBC Auto
+      env: swbcprod
+      method: no-correction
+      user-model-id: e54ca3f5-0b72-4681-8290-3bfee271119e
+      consumer-id: "InfrrdUser:14124a94-0de8-4c74-bfe9-2a921cb0dac2,KongUsername:3c00a840-2bb4-41fb-94ff-ca7378ce64c1"
+    # MPMG's query: "No correction needed" ÷ all parent docs of the customer, by Adelaide day (zone id, so DST is handled).
+    - name: MPMG
+      env: auprod
+      method: parent-no-correction
+      customer-id: 2189ddae-ffa8-4bcd-a518-abf87bfa890a
+      timezone: Australia/Adelaide
 
   # Credentials reuse the env var names the MCP servers already use (MONGO_<ENV>_CONN, GRAFANA_*).
   # Grafana: set GRAFANA_<ENV>_TOKEN (service-account token, Viewer) when available; it replaces user/password.
@@ -130,7 +153,7 @@ watcher:
       grafana-user: ${GRAFANA_USERNAME:}
       grafana-password: ${GRAFANA_PASSWORD:}
     - name: snprod
-      enabled: true
+      enabled: false
       mongo-uri: ${MONGO_SNPROD_CONN:}
       grafana-url: ${GRAFANA_SNPROD_URL:}
       grafana-token: ${GRAFANA_SNPROD_TOKEN:}

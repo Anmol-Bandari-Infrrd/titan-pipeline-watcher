@@ -11,6 +11,9 @@ class CheckRunnerTest {
     @Test
     void backsOffOnlyAfterThreeFailuresAndCapsAt15Minutes() {
         var one = Duration.ofMinutes(1);
+        // First run after startup: half the interval, capped at 3 min (hourly page checks fill their pages quickly).
+        assertEquals(Duration.ofSeconds(30), CheckRunner.startDelayBound(one));
+        assertEquals(Duration.ofMinutes(3), CheckRunner.startDelayBound(Duration.ofHours(1)));
         assertEquals(one, CheckRunner.waitAfter(one, 0));
         assertEquals(one, CheckRunner.waitAfter(one, 2));
         assertEquals(Duration.ofMinutes(2), CheckRunner.waitAfter(one, 3));

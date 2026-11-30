@@ -4,50 +4,42 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mongo Indexes</title>
+<link rel="stylesheet" href="theme.css">
 <style>
-  :root {
-    --bg: #0b0e13; --panel: #141922; --panel2: #1a2029; --line: #232b38; --text: #e6e9ef; --muted: #8a94a6;
-    --ok: #2fbf71; --warn: #f0a33a; --crit: #ef4b4b; --grey: #5b6474; --info: #5b8def;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
-  body { padding: 20px 16px; max-width: 1700px; margin: 0 auto; }
-  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
-  h1 { margin: 0; font-size: 24px; font-weight: 600; }
-  h2 { font-size: 17px; font-weight: 600; margin: 26px 0 8px; }
-  a.back { color: var(--text); text-decoration: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font-size: 14px; }
-  a.back:hover { border-color: var(--muted); }
-  .spacer { flex: 1; }
-  .muted { color: var(--muted); }
-  #stale { display: none; background: var(--crit); color: #fff; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 14px; }
-  #envs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
-  .env { background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--grey); border-radius: 8px; padding: 10px 12px; cursor: pointer; font-size: 13px; min-width: 0; }
-  .env.sel { border-color: var(--info); border-left-color: var(--info); }
-  .env.err { border-left-color: var(--warn); }
-  .env b { font-size: 16px; display: block; margin-bottom: 4px; }
+  body { padding: 1.75rem 1.5rem 3rem; max-width: 1700px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+  h1 { margin: 0 0 0 .25rem; font-size: 1.35rem; font-weight: 600; letter-spacing: -.015em; }
+  h2 { font-size: 1.02rem; font-weight: 600; letter-spacing: -.01em; margin: 2.2rem 0 .7rem; }
+  #envs { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .75rem; }
+  .env { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .85rem 1rem; cursor: pointer;
+    font-size: .86rem; color: var(--text-2); min-width: 0; display: grid; gap: .15rem; transition: background .15s, border-color .15s; }
+  .env:hover { background: var(--hover); border-color: var(--line-strong); }
+  .env.sel { border-color: rgba(126, 166, 245, .55); box-shadow: 0 0 0 3px var(--info-soft); }
+  .env.err { border-color: rgba(230, 166, 80, .35); }
+  .env b { font-size: 1.02rem; font-weight: 600; color: var(--text); margin-bottom: .2rem; }
+  .env .muted { color: var(--text-3); }
   .env .w { color: var(--warn); }
-  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
-  .controls input, .controls select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 14px; }
-  .controls input { flex: 1; min-width: 180px; }
-  .usage { font-size: 13px; padding: 8px 10px; border-radius: 6px; background: var(--panel); border-left: 3px solid var(--info); margin: 6px 0; }
-  .usage.off { border-left-color: var(--warn); }
-  .scroll { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-  td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
-  td.k { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
-  td.n { text-align: right; white-space: nowrap; }
-  tr.first td { border-top: 1px solid var(--muted); }
-  .tag { font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px; background: var(--panel2); color: var(--muted); white-space: nowrap; }
-  .tag.UNUSED { background: var(--crit); color: #fff; } .tag.TOO_EARLY { color: var(--warn); } .tag.USED { color: var(--ok); } .tag.KEEP { color: var(--info); }
+  .controls { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin: .7rem 0; }
+  .controls input { flex: 1; min-width: 12rem; }
+  .usage { font-size: .88rem; padding: .6rem .85rem; border-radius: var(--radius-sm); background: var(--info-soft); color: #d6e2fb; margin: .5rem 0; }
+  .usage.off { background: var(--warn-soft); color: #ffe1b8; }
+  .scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  table { font-size: .88rem; }
+  th { text-align: left; color: var(--text-3); font-weight: 500; font-size: .8rem; padding: .65rem .8rem; border-bottom: 1px solid var(--line-strong); white-space: nowrap; background: var(--surface-2); }
+  td { padding: .5rem .8rem; border-top: 1px solid var(--line); vertical-align: top; }
+  tr:hover td { background: rgba(255, 255, 255, .015); }
+  td.k { font-family: var(--mono); font-size: .8rem; color: var(--text-2); word-break: break-all; }
+  td.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr.first td { border-top: 1px solid var(--line-strong); }
+  .tag { display: inline-block; font-size: .74rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+  .tag.UNUSED { background: var(--crit-soft); color: var(--crit); } .tag.TOO_EARLY { background: var(--warn-soft); color: var(--warn); }
+  .tag.USED { background: var(--ok-soft); color: var(--ok); } .tag.KEEP { background: var(--info-soft); color: var(--info); }
   .miss { color: var(--warn); }
-  .empty { color: var(--muted); padding: 10px 0; font-size: 14px; }
-  .note { font-size: 12px; color: var(--muted); margin-top: 18px; line-height: 1.5; }
 </style>
 </head>
 <body>
 <header>
-  <a class="back" href="./">← Pipeline Watch</a>
+  <a class="back" href="./"><svg class="icon" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Pipeline Watch</a>
   <a class="back" href="mongo.html">Mongo health</a>
   <h1>Mongo indexes</h1>
   <span class="spacer"></span>
@@ -156,7 +148,7 @@ async function refresh() {
     lastOk = Date.now();
     if (!data.envs.some(e => e.env === selected)) selected = data.envs.length ? data.envs[0].env : null;
     render();
-    $('updated').textContent = data.envs.length ? 'updated ' + new Date(data.generatedAt).toLocaleTimeString() : 'no data yet (first read within ~30 min of a restart)';
+    $('updated').textContent = data.envs.length ? 'updated ' + new Date(data.generatedAt).toLocaleTimeString() : 'no data yet (first read within ~3 min of a restart)';
   } catch (e) { /* keep the last view; the stale banner shows if this lasts */ }
   $('stale').style.display = lastOk && Date.now() - lastOk > STALE_MS ? 'block' : 'none';
 }

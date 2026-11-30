@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NTP Rates</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  body { padding: 1.75rem 1.5rem 3rem; max-width: 1500px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+  h1 { margin: 0 0 0 .25rem; font-size: 1.35rem; font-weight: 600; letter-spacing: -.015em; }
+  .client { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.2rem 1.4rem; margin-bottom: 1rem; }
+  .client h2 { margin: 0; font-size: 1.15rem; font-weight: 600; letter-spacing: -.01em; display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; }
+  .client h2 .muted { font-size: .86rem; font-weight: 400; color: var(--text-3); }
+  .def { font-size: .85rem; color: var(--text-3); margin: .35rem 0 .9rem; line-height: 1.5; max-width: 60rem; }
+  .err { color: var(--warn); font-size: .88rem; margin: .3rem 0; padding: .45rem .7rem; background: var(--warn-soft); border-radius: var(--radius-sm); }
+  .series { display: grid; grid-template-columns: minmax(16rem, 22rem) 1fr; gap: 2rem; padding: 1.1rem 0 .4rem; border-top: 1px solid var(--line); }
+  @media (max-width: 760px) { .series { grid-template-columns: 1fr; } }
+  .label { font-size: .8rem; font-weight: 500; color: var(--text-3); margin-bottom: .35rem; }
+  .hero { font-size: 2.6rem; font-weight: 600; line-height: 1.05; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .hero small { font-size: .9rem; font-weight: 400; letter-spacing: 0; color: var(--text-3); }
+  .delta { font-size: .88rem; margin: .35rem 0 .9rem; }
+  .delta.up { color: var(--ok); } .delta.down { color: var(--warn); }
+  .stats { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1rem; font-size: .88rem; font-variant-numeric: tabular-nums; }
+  .stats span:nth-child(odd) { color: var(--text-3); }
+  .chart { position: relative; min-width: 0; }
+  .chart .title { font-size: .8rem; color: var(--text-3); margin-bottom: .6rem; }
+  .plot { position: relative; height: 150px; border-bottom: 1px solid var(--line-strong); }
+  .grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+  .ytick { position: absolute; left: -34px; width: 28px; text-align: right; font-size: .72rem; color: var(--text-3); transform: translateY(-50%); font-variant-numeric: tabular-nums; }
+  .bars { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 3px; padding: 0 2px; }
+  .bar { flex: 1; position: relative; height: 100%; display: flex; align-items: flex-end; cursor: default; }
+  .bar i { display: block; width: 100%; background: var(--info); opacity: .85; border-radius: 3px 3px 0 0; min-height: 1px; transition: opacity .12s; }
+  .bar.thin i { opacity: .35; }
+  .bar.open i { background: repeating-linear-gradient(45deg, var(--info) 0 3px, rgba(126, 166, 245, .45) 3px 6px); }
+  .bar:hover i { opacity: 1; box-shadow: 0 0 0 1px var(--text); }
+  .xaxis { display: flex; justify-content: space-between; font-size: .72rem; color: var(--text-3); margin-top: .35rem; padding-left: 2px; }
+  .plotwrap { padding-left: 36px; }
+  #tip { position: fixed; pointer-events: none; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: .45rem .7rem;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .4); font-size: .8rem; line-height: 1.45; display: none; z-index: 10; white-space: nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="./"><svg class="icon" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Pipeline Watch</a>
+  <h1>NTP rates</h1>
+  <span class="spacer"></span>
+  <div id="stale">Data is stale — watcher not responding</div>
+  <span id="updated" class="muted"></span>
+</header>
+<div id="clients"><div class="empty">Loading…</div></div>
+<p class="note">
+  Each client's rate uses its account team's own query (only a 30-day window added), read hourly from the prod's Mongo secondary,
+  so opening this page adds no load. Days are by the document's created date, in UTC unless the card names another timezone. Faded bars: fewer than 20 docs that day (weekends),
+  so the rate swings. Striped bars: some docs of that day are still waiting for review (counted as not skipped), so that day's rate can still rise.
+</p>
+<div id="tip"></div>
+<script>
+const REFRESH_MS = 5 * 60000, STALE_MS = 20 * 60000, THIN = 20;
+let lastOk = 0;
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const pct = (h, t) => t ? (100 * h / t) : null;
+const fmt = (v) => v == null ? '–' : v.toFixed(1) + '%';
+const num = (v) => Number(v).toLocaleString();
+const ago = (t) => { if (!t) return 'never read'; const m = Math.round((Date.now() - new Date(t)) / 60000); return 'read ' + (m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'); };
+const isoDay = (d) => d.toISOString().slice(0, 10);
+
+/** The last 30 days in the client's timezone, oldest first, so missing days show as gaps instead of shifting the bars. */
+function window30(tz) {
+  let todayStr;
+  try { todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'UTC' }).format(new Date()); }
+  catch (e) { todayStr = isoDay(new Date()); }
+  const out = [], today = new Date(todayStr + 'T00:00:00Z');
+  for (let i = 29; i >= 0; i--) out.push(isoDay(new Date(today.getTime() - i * 86400000)));
+  return out;
+}
+function sum(days, from, to) {
+  const t = { total: 0, hits: 0, open: 0, pages: 0 };
+  days.filter(d => d.date >= from && d.date <= to).forEach(d => { t.total += d.total; t.hits += d.hits; t.open += d.open; t.pages += d.pages; });
+  return t;
+}
+
+function seriesBlock(c, s, days30) {
+  const byDay = Object.fromEntries(s.days.map(d => [d.date, d]));
+  const today = days30[29], yday = days30[28];
+  const last7 = sum(s.days, days30[22], today), prev7 = sum(s.days, days30[15], days30[21]), all = sum(s.days, days30[0], today);
+  const ydayT = sum(s.days, yday, yday), todayT = sum(s.days, today, today);
+  const r7 = pct(last7.hits, last7.total), rPrev = pct(prev7.hits, prev7.total);
+  const hitWord = c.method === 'ntp-flag' ? 'NTP' : 'skipped';
+  const openWord = c.method === 'ntp-flag' ? 'no NTP flag' : 'still in review';
+
+  const wrap = el('div', 'series');
+  const left = el('div');
+  left.append(el('div', 'label', s.label === 'All' ? 'NTP rate · last 7 days' : s.label + ' · last 7 days'));
+  const hero = el('div', 'hero', fmt(r7)); hero.append(el('small', null, ' ' + num(last7.hits) + ' / ' + num(last7.total) + ' docs'));
+  left.append(hero);
+  if (r7 != null && rPrev != null) {
+    const d = r7 - rPrev, dl = el('div', 'delta ' + (d >= 0.5 ? 'up' : d <= -0.5 ? 'down' : 'muted'));
+    dl.textContent = (d >= 0 ? '▲ ' : '▼ ') + Math.abs(d).toFixed(1) + ' pts vs the 7 days before (' + fmt(rPrev) + ')';
+    left.append(dl);
+  } else left.append(el('div', 'delta muted', 'No earlier week to compare'));
+  const st = el('div', 'stats');
+  const row = (k, v) => { st.append(el('span', null, k)); st.append(el('span', null, v)); };
+  row('30 days', fmt(pct(all.hits, all.total)) + '  (' + num(all.hits) + ' / ' + num(all.total) + ')');
+  row('Yesterday', fmt(pct(ydayT.hits, ydayT.total)) + '  (' + num(ydayT.total) + ' docs)');
+  row('Today so far', fmt(pct(todayT.hits, todayT.total)) + '  (' + num(todayT.total) + ' docs)');
+  if (all.open) row(openWord[0].toUpperCase() + openWord.slice(1), num(all.open) + ' docs in 30 days, counted as not ' + hitWord);
+  if (c.method === 'ntp-flag') row('NTP pages', num(all.pages) + ' in 30 days');
+  left.append(st);
+
+  const chart = el('div', 'chart');
+  chart.append(el('div', 'title', 'Daily ' + hitWord + ' rate, last 30 days'));
+  const pw = el('div', 'plotwrap'), plot = el('div', 'plot');
+  [0, 50, 100].forEach(v => {
+    const g = el('div', 'grid'); g.style.top = (100 - v) + '%'; if (v) plot.append(g);
+    const y = el('div', 'ytick', v + '%'); y.style.top = (100 - v) + '%'; plot.append(y);
+  });
+  const bars = el('div', 'bars');
+  days30.forEach(date => {
+    const d = byDay[date], b = el('div', 'bar');
+    if (d && d.total) {
+      const r = pct(d.hits, d.total);
+      if (d.total < THIN) b.classList.add('thin');
+      if (d.open && c.method !== 'ntp-flag') b.classList.add('open'); // a missing NTP flag is permanent, not "not settled yet"
+      const i = el('i'); i.style.height = Math.max(r, 0.5) + '%'; b.append(i);
+      b.onmousemove = (ev) => tip(ev, [date + (date === today ? ' (today, so far)' : ''), fmt(r) + ' ' + hitWord,
+        num(d.hits) + ' of ' + num(d.total) + ' docs'].concat(d.open ? [num(d.open) + ' ' + openWord] : [])
+        .concat(c.method === 'ntp-flag' ? [num(d.pages) + ' NTP pages'] : []));
+    } else {
+      b.onmousemove = (ev) => tip(ev, [date, 'no docs']);
+    }
+    b.onmouseleave = () => { $('tip').style.display = 'none'; };
+    bars.append(b);
+  });
+  plot.append(bars); pw.append(plot);
+  const x = el('div', 'xaxis'); [days30[0], days30[15], today].forEach(d => x.append(el('span', null, d.slice(5)))); pw.append(x);
+  chart.append(pw);
+  wrap.append(left, chart);
+  return wrap;
+}
+
+function tip(ev, lines) {
+  const t = $('tip'); t.replaceChildren(...lines.map((l, i) => { const d = el('div', null, l); if (!i) d.style.fontWeight = 600; return d; }));
+  t.style.display = 'block';
+  const x = Math.min(ev.clientX + 14, window.innerWidth - t.offsetWidth - 8);
+  t.style.left = x + 'px'; t.style.top = (ev.clientY + 14) + 'px';
+}
+
+function render(data) {
+  if (!data.clients.length) { $('clients').replaceChildren(el('div', 'empty', 'No data yet: the first read happens within ~3 min of a restart.')); return; }
+  $('clients').replaceChildren(...data.clients.map(c => {
+    const card = el('div', 'client'), h = el('h2', null, c.name);
+    const tzNote = c.timezone && c.timezone !== 'UTC' && c.timezone !== 'Z' ? ' · ' + c.timezone + ' days' : '';
+    h.append(el('span', 'muted', c.env + tzNote + ' · ' + ago(c.at)));
+    card.append(h, el('div', 'def', c.definition));
+    if (c.error) card.append(el('div', 'err', 'Last read failed: ' + c.error + (c.at ? ' (showing the previous read)' : '')));
+    const days30 = window30(c.timezone);
+    c.series.forEach(s => card.append(seriesBlock(c, s, days30)));
+    return card;
+  }));
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('api/ntp', { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    lastOk = Date.now();
+    render(data);
+    $('updated').textContent = 'updated ' + new Date(data.generatedAt).toLocaleTimeString();
+  } catch (e) { /* keep the last view; the stale banner shows if this lasts */ }
+  $('stale').style.display = lastOk && Date.now() - lastOk > STALE_MS ? 'block' : 'none';
+}
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

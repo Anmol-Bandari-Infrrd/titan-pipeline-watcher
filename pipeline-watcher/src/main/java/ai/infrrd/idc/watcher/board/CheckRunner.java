@@ -47,6 +47,13 @@ public class CheckRunner {
     /** Checks mostly wait on network I/O; enough threads that one slow env can't starve the rest. */
     private static final int THREADS = 16;
     static final Duration MAX_BACKOFF = Duration.ofMinutes(15);
+    static final Duration MAX_START_DELAY = Duration.ofMinutes(3);
+
+    /** First run after startup: a random delay below half the interval, at most 3 min. */
+    static Duration startDelayBound(Duration interval) {
+        var half = interval.dividedBy(2);
+        return half.compareTo(MAX_START_DELAY) > 0 ? MAX_START_DELAY : half;
+    }
 
     private final EnvRegistry envs;
     private final List<Check> checks;
@@ -70,9 +77,10 @@ public class CheckRunner {
         var startedAt = Instant.now();
         for (var env : envs.all()) {
             board.register(env.name(), checks.stream().anyMatch(c -> c.appliesTo(env)));
-            // Spread first runs over each check's interval instead of firing everything at once on startup.
+            // Spread first runs over each check's interval instead of firing everything at once on startup, but never
+            // more than MAX_START_DELAY: hourly checks (indexes, ntp) left their pages empty for up to 30 min after a restart.
             for (var check : checks) {
-                long jitterMs = ThreadLocalRandom.current().nextLong(Math.max(1, check.interval().toMillis() / 2));
+                long jitterMs = ThreadLocalRandom.current().nextLong(Math.max(1, startDelayBound(check.interval()).toMillis()));
                 lastStart.put(env.name() + "/" + check.name(), startedAt.minus(check.interval()).plusMillis(jitterMs));
             }
         }

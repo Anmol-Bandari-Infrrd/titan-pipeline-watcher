@@ -27,12 +27,12 @@ For each prod it looks in two places:
 
 - Every **15 seconds** it checks which tests are due and runs them.
 - Each test has its own timer: every **1, 2, 5 or 15 minutes** (see below).
-- 14 tests × 9 prods = 126 tests, spread out so they don't all hit a prod at once.
+- 14 tests × 9 prods = 126 tests, plus NTP rates on the 2 prods with NTP clients, spread out so they don't all hit a prod at once.
 - Results are kept in memory. The screen refreshes every **30 seconds**.
 
 ---
 
-## What it looks for (the 14 tests)
+## What it looks for (the 15 tests)
 
 🔴 = red (critical) · 🟠 = amber (warning) · ⚪ = info only (never colours the screen)
 
@@ -54,6 +54,7 @@ For each prod it looks in two places:
 | 12 | Intake | 15 min | Mongo | A client stopped sending documents |
 | 13 | Platform drops | 5 min | Mongo | A doc failed because a pod crashed mid-way (safe to replay) |
 | 14 | Mongo indexes | 6 h | Mongo + Prometheus | Page only: every index per prod, differences between prods, unused indexes |
+| 15 | NTP rates | 1 h | Mongo | Page only: each client's NTP / skip rate per day, last 30 days |
 
 The exact rules for each are below.
 
@@ -238,7 +239,7 @@ JSON removed, plus the service name. So "Failed for doc 123" and "Failed for doc
 | **Autoscaler broken** | A KEDA autoscaler had errors in **every** 5-min point of the last 30 min | 🟠 "Autoscaler failing · <name>", plus "erroring in N of the last 168 hours" |
 | **HTTP 5xx** | A service had **10+** server errors (5xx) in 10 min **and** they're **more than 2%** of its requests | 🟠 "HTTP 5xx · <service>" (shown as %) |
 | **Consumer errors** | A queue reader failed on **10+** messages in 10 min **and** that's **more than 5%** of them | 🟠 "Consumer errors · <queue>" |
-| **401/403 spike** | **50+** rejected logins/permissions in 10 min (whole prod) **and** more than **3×** the same 10 min last week | 🟠 "401/403 spike" (usually a client's expired key) |
+| **401/403 spike** | **50+** rejected logins/permissions in 10 min (whole prod) **and** more than **3×** the same 10 min last week | 🟠 "401/403 spike" with the top endpoints; first step is a UI login (SAML) issue or a client's expired API key, depending on the top one |
 | **CPU throttled** | A service slowed by its CPU limit **more than 25%** of the time, every minute for 15 min | ⚪ one row "CPU throttled" listing the services |
 | **At max pods** | An autoscaler at its **maximum** pods every minute for 15 min | ⚪ one row "At max replicas" listing them |
 
@@ -320,6 +321,13 @@ without false alarms, it's removed from `silent-checks` and starts colouring the
 - **Unused** = no reads for 30+ days, counted on all Mongo members. Those counts must come from the Mongo exporter,
   which doesn't collect them yet (DevOps ask). Until then usage shows as "unknown". `_id`, unique and TTL indexes are
   never called unused.
+
+### 15. NTP rates (every hour, Mongo) · *page only, never on the board*
+
+- Shows each configured client's NTP / skip rate per day for the last 30 days on the **NTP rates page**.
+- Uses each account team's own query (only a 30-day window added): Ascensus = `isNTPDocument` on completed docs;
+  SWBC Mortgage / Auto = "No correction needed" share, NON-LIST vs LIST.
+- An alert on a drop comes later, once we know each client's normal swing.
 
 ---
 

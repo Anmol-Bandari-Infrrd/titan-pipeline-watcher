@@ -23,7 +23,25 @@ public record WatcherProperties(
         List<String> silentChecks,
         /* While this file exists no check runs (kill switch). Create/delete it by hand or via /api/pause. */
         String pauseFile,
-        Thresholds thresholds) {
+        Thresholds thresholds,
+        /* Clients whose NTP / skip rate is shown on the NTP page (read hourly, 30 days). */
+        List<NtpClient> ntpRates) {
+
+    /**
+     * One client's NTP rate, defined the way the business reports it. {@code method}: "ntp-flag" (completed docs with
+     * isNTPDocument true) or "no-correction" (child docs that reached a review outcome, skipped = "No correction needed",
+     * split into NON-LIST / LIST by splitLevel 1 / 2) or "parent-no-correction" (parent docs, splitLevel 0, of one
+     * customer; skipped = "No correction needed"). {@code consumerId}: optional, limits to one API consumer.
+     * {@code customerId}: required by parent-no-correction. {@code timezone}: the business day, e.g. Australia/Adelaide
+     * (default UTC); a zone id, not a fixed offset, so daylight saving is handled.
+     */
+    public record NtpClient(String name, String env, String method, String userModelId, String consumerId,
+            String customerId, String timezone) {
+
+        public java.time.ZoneId zone() {
+            return java.time.ZoneId.of(timezone == null || timezone.isBlank() ? "UTC" : timezone); // "UTC", not ZoneOffset.UTC: its id "Z" is rejected by Mongo
+        }
+    }
 
     /**
      * One monitored environment. Credentials come from env vars (same names the MCP servers use),

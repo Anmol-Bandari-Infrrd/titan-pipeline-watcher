@@ -4,166 +4,245 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pipeline Watch</title>
+<link rel="stylesheet" href="theme.css">
 <style>
-  :root {
-    --bg: #0b0e13; --panel: #141922; --panel2: #1a2029; --line: #232b38; --text: #e6e9ef; --muted: #8a94a6;
-    --ok: #2fbf71; --warn: #f0a33a; --crit: #ef4b4b; --grey: #5b6474; --info: #5b8def;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--text);
-    font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
-  /* Desk: normal scrolling page. Kiosk (?kiosk=1): fixed to the screen, nothing to scroll on a TV. */
-  body { display: grid; grid-template-rows: auto auto 1fr auto; gap: 1.1vw; padding: 1.3vw; min-height: 100vh; }
+  /* Desk: a normal scrolling page. Kiosk (?kiosk=1): fixed to the screen, nothing to scroll on a TV. */
+  body { display: grid; grid-template-rows: auto auto auto 1fr auto; gap: 1.25rem; padding: 1.5rem 1.75rem 1.25rem; min-height: 100vh; }
   body.kiosk { height: 100vh; overflow: hidden; cursor: none; }
-  body.kiosk section { overflow: hidden; }
   body.kiosk .ui { display: none !important; }
-  button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
-    border-radius: .4vw; padding: .35vw .8vw; cursor: pointer; }
-  button:hover { border-color: var(--muted); }
 
-  header { display: flex; align-items: center; gap: 1.2vw; }
-  h1 { margin: 0; font-size: 1.8vw; font-weight: 600; letter-spacing: .02em; }
-  #filter { display: none; font-size: 1vw; }
-  #filter.on { display: inline-block; }
-  .spacer { flex: 1; }
-  #clock { font-size: 1.3vw; color: var(--muted); font-variant-numeric: tabular-nums; }
-  #paused { display: none; background: var(--warn); color: #000; padding: .4vw 1vw; border-radius: .4vw; font-size: 1.1vw; font-weight: 700; }
-  #trace-form { display: flex; gap: .4vw; }
-  #trace-form input, #trace-form select { font-size: .95vw; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: .4vw; padding: .35vw .6vw; }
-  #trace-form input { width: 16vw; min-width: 160px; }
-  #stale { display: none; background: var(--crit); color: #fff; padding: .4vw 1vw; border-radius: .4vw; font-size: 1.1vw; font-weight: 600; }
-  header button { font-size: .95vw; }
-  /* Mongo health link: its dot is the worst Mongo status of all prods. On the TV it only shows when something is wrong. */
-  #btn-mongo { font-size: .95vw; color: var(--text); text-decoration: none; background: var(--panel2); border: 1px solid var(--line);
-    border-radius: .4vw; padding: .35vw .8vw; white-space: nowrap; }
-  #btn-mongo:hover { border-color: var(--muted); }
-  #btn-mongo .dot { display: inline-block; width: .7vw; height: .7vw; min-width: 9px; min-height: 9px; border-radius: 50%; background: var(--grey); margin-right: .4vw; }
-  #btn-mongo.OK .dot { background: var(--ok); } #btn-mongo.WARNING .dot { background: var(--warn); }
-  #btn-mongo.CRITICAL { border-color: var(--crit); } #btn-mongo.CRITICAL .dot { background: var(--crit); }
-  body.kiosk #btn-mongo:not(.WARNING):not(.CRITICAL) { display: none; }
-  .toggle { display: inline-flex; align-items: center; gap: .4vw; font-size: .95vw; color: var(--muted); cursor: pointer; white-space: nowrap; }
-  .toggle input { width: 1vw; height: 1vw; min-width: 14px; min-height: 14px; accent-color: var(--warn); cursor: pointer; }
+  /* ---------- header ---------- */
+  header { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: .8rem; margin-right: .5rem; }
+  .mark { width: 2.25rem; height: 2.25rem; border-radius: 9px; display: grid; place-items: center;
+    background: linear-gradient(145deg, #232832, #15181d); border: 1px solid var(--line-strong); color: var(--text); }
+  .mark .icon { width: 1.15rem; height: 1.15rem; }
+  h1 { margin: 0; font-size: 1.2rem; font-weight: 600; letter-spacing: -.015em; line-height: 1.2; }
+  #summary { font-size: .86rem; color: var(--text-2); display: flex; align-items: center; gap: .45rem; }
+  #summary .sep { color: var(--text-3); }
+  #summary .c { color: var(--crit); } #summary .w { color: var(--warn); } #summary .g { color: var(--ok); }
+  #filter { display: none; height: 1.9rem; border-radius: 999px; font-size: .86rem; background: var(--info-soft); color: var(--info); border-color: transparent; }
+  #filter.on { display: inline-flex; }
+  #filter:hover { background: rgba(126, 166, 245, .2); }
+
+  .search { display: flex; align-items: center; height: 2.15rem; background: var(--surface); border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm); transition: border-color .15s, box-shadow .15s; }
+  .search:focus-within { border-color: var(--info); box-shadow: 0 0 0 3px var(--info-soft); }
+  .search .icon { margin-left: .7rem; color: var(--text-3); }
+  .search select, .search input { border: 0; background: transparent; height: 100%; box-shadow: none !important; }
+  .search select { color: var(--text-2); padding-right: .3rem; border-right: 1px solid var(--line); border-radius: 0; }
+  .search input { width: 17rem; }
+
+  .switch { display: inline-flex; align-items: center; gap: .55rem; font-size: .9rem; color: var(--text-2); cursor: pointer; white-space: nowrap; user-select: none; }
+  .switch input { appearance: none; width: 2rem; height: 1.15rem; padding: 0; border-radius: 999px; border: 0; background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--line-strong) !important; position: relative; cursor: pointer; transition: background .15s; }
+  .switch input::after { content: ""; position: absolute; top: .15rem; left: .15rem; width: .85rem; height: .85rem; border-radius: 50%;
+    background: var(--text-2); transition: transform .15s, background .15s; }
+  .switch input:checked { background: var(--warn-soft); box-shadow: inset 0 0 0 1px rgba(230, 166, 80, .5) !important; }
+  .switch input:checked::after { transform: translateX(.85rem); background: var(--warn); }
   #since-note { color: var(--warn); }
 
-  #tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .8vw; }
-  .tile { background: var(--panel); border-radius: .8vw; padding: .9vw 1vw; border-left: .5vw solid var(--grey);
-    min-width: 0; cursor: pointer; transition: transform .1s, opacity .2s; }
-  .tile:hover { transform: translateY(-2px); }
-  .tile.dim { opacity: .35; }
-  .tile .name { font-size: 1.4vw; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tile .state { font-size: 1vw; color: var(--muted); margin-top: .3vw; text-transform: uppercase; letter-spacing: .05em; }
-  .tile .stats { display: flex; gap: .8vw; margin-top: .6vw; font-size: .85vw; color: var(--muted); white-space: nowrap; }
-  .tile .stats b { color: var(--text); font-size: 1.2vw; }
-  .OK { border-left-color: var(--ok); } .OK .state { color: var(--ok); }
-  .WARNING { border-left-color: var(--warn); } .WARNING .state { color: var(--warn); }
-  .CRITICAL { border-left-color: var(--crit); } .CRITICAL .state { color: var(--crit); }
-  .tile.CRITICAL { animation: pulse 2s ease-in-out infinite; }
-  @keyframes pulse { 50% { background: #2a1517; } }
+  nav.navlinks { display: flex; gap: .15rem; }
+  nav.navlinks .btn .sdot { margin-right: .1rem; }
+  body.kiosk #btn-mongo:not(.WARNING):not(.CRITICAL) { display: none; }
+  #btn-mongo.CRITICAL { color: var(--crit); }
+  #clock { font-size: .9rem; color: var(--text-3); font-variant-numeric: tabular-nums; padding-left: .5rem; white-space: nowrap; }
+  body.kiosk #clock { font-size: 1.15rem; color: var(--text-2); }
 
-  main { display: grid; grid-template-columns: 1.4fr 1fr; gap: 1.2vw; min-height: 0; }
-  section { background: var(--panel); border-radius: .8vw; padding: 1.2vw; min-width: 0; align-self: start; }
-  body.kiosk main { min-height: 0; } body.kiosk section { align-self: stretch; }
-  h2 { margin: 0 0 .8vw; font-size: 1.05vw; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
-  .finding { display: grid; grid-template-columns: .8vw 9vw 1fr auto; align-items: center; gap: .8vw;
-    padding: .7vw .4vw; border-bottom: 1px solid var(--line); font-size: 1.3vw; cursor: pointer; border-radius: .3vw; }
-  .finding:hover, .clickable:hover { background: var(--panel2); }
-  .finding > .what { min-width: 0; }
-  .dot { width: .8vw; height: .8vw; border-radius: 50%; }
-  .dot.CRITICAL { background: var(--crit); } .dot.WARNING { background: var(--warn); } .dot.INFO { background: var(--info); }
-  .finding .env { color: var(--muted); }
-  .detail { display: block; font-size: .95vw; color: var(--muted); margin-top: .2vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .finding .count { font-size: 1.6vw; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .finding .right { display: flex; align-items: center; gap: .8vw; }
-  .rowlink { font-size: .85vw; color: var(--muted); text-decoration: none; border: 1px solid var(--line); border-radius: .3vw; padding: .1vw .5vw; white-space: nowrap; }
-  .rowlink:hover { color: var(--text); border-color: var(--muted); }
-  .links { display: flex; flex-direction: column; gap: 6px; }
-  .glink { color: #8fb4ff; text-decoration: none; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
-  .glink:hover { border-color: var(--muted); }
-  .tag { font-size: .75vw; font-weight: 700; color: var(--crit); border: 1px solid var(--crit); border-radius: .3vw; padding: 0 .4vw; margin-left: .6vw; vertical-align: middle; }
-  .allclear { font-size: 2vw; color: var(--ok); padding: 2vw 0; }
+  #paused, #stale { display: none; }
 
-  .trends { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.6vw; }
-  .trend, .recurring { display: grid; grid-template-columns: 6vw 1fr 3vw; align-items: center; gap: .6vw; padding: .3vw .2vw; font-size: .95vw; border-radius: .3vw; }
-  .trend svg { width: 100%; height: 1.6vw; }
-  .now { text-align: right; font-variant-numeric: tabular-nums; }
-  .recurring .env { color: var(--muted); }
-  .recurring .what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* ---------- environment cards ---------- */
+  #tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr)); gap: .75rem; }
+  .tile { position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: .9rem 1rem .75rem; cursor: pointer; min-width: 0; transition: border-color .15s, background .15s, opacity .2s; }
+  .tile:hover { background: var(--hover); border-color: var(--line-strong); }
+  .tile.sel { border-color: rgba(126, 166, 245, .55); box-shadow: 0 0 0 3px var(--info-soft); }
+  .tile.dim { opacity: .38; }
+  .tile.WARNING { border-color: rgba(230, 166, 80, .28); }
+  .tile.CRITICAL { border-color: rgba(240, 106, 106, .38); background: linear-gradient(180deg, rgba(240, 106, 106, .07), transparent 70%), var(--surface); }
+  .tile.UNREACHABLE { border-style: dashed; border-color: rgba(240, 106, 106, .4); }
+  .tile-head { display: flex; align-items: center; gap: .5rem; }
+  .tile .name { font-size: 1.02rem; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .state { margin-left: auto; font-size: .78rem; color: var(--text-3); white-space: nowrap; }
+  .tile.WARNING .state { color: var(--warn); } .tile.CRITICAL .state, .tile.UNREACHABLE .state { color: var(--crit); }
+  .tile-stats { display: flex; gap: 1.4rem; margin-top: .75rem; }
+  .stat b { display: block; font-size: 1.5rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: .76rem; color: var(--text-3); }
+  .stat.zero b { color: var(--text-3); font-weight: 500; }
+  .spark { display: block; width: 100%; height: 1.6rem; margin-top: .55rem; }
+  .spark path.l { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .spark path.a { stroke: none; }
+
+  /* ---------- firing list ---------- */
+  main { min-height: 0; display: grid; }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; align-self: start; overflow: hidden; }
+  body.kiosk section { align-self: stretch; }
+  .sec-head { display: flex; align-items: center; gap: .6rem; padding: .9rem 1.1rem; border-bottom: 1px solid var(--line); }
+  h2 { margin: 0; font-size: .98rem; font-weight: 600; letter-spacing: -.005em; }
+  #firing-count:empty { display: none; }
+  .cols { margin-left: auto; display: flex; gap: 1rem; font-size: .76rem; color: var(--text-3); }
+  .cols span { width: 5.5rem; text-align: right; }
+  .cols span.pad { width: 6.5rem; }
+
+  .finding { display: grid; grid-template-columns: .55rem 7.5rem minmax(0, 1fr) 5.5rem 5.5rem 6.5rem; align-items: center; gap: 1rem;
+    padding: .8rem 1.1rem; border-bottom: 1px solid var(--line); cursor: pointer; transition: background .12s; position: relative; }
+  .finding:last-child { border-bottom: 0; }
+  .finding:hover { background: var(--hover); }
+  .finding.sev-CRITICAL::before { content: ""; position: absolute; left: 0; top: .6rem; bottom: .6rem; width: 2px; border-radius: 2px; background: var(--crit); }
+  .finding .env { font-size: .88rem; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .finding .what { min-width: 0; font-size: 1rem; font-weight: 500; }
+  .finding .detail { display: block; font-size: .85rem; font-weight: 400; color: var(--text-3); margin-top: .15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .finding .age { font-size: .86rem; color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .finding .count { font-size: 1.25rem; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  .finding.sev-CRITICAL .count { color: var(--crit); }
+  .finding .right { display: flex; align-items: center; gap: .4rem; justify-content: flex-end; }
+  .finding .chev { color: var(--text-3); width: 1rem; height: 1rem; }
+  .finding:hover .chev { color: var(--text-2); }
+  .rowlink { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; color: var(--text-2); text-decoration: none;
+    padding: .25rem .5rem; border-radius: var(--radius-sm); white-space: nowrap; opacity: 0; transition: opacity .12s, background .12s; }
+  .finding:hover .rowlink, .rowlink:focus-visible { opacity: 1; }
+  .rowlink:hover { background: var(--surface-2); color: var(--text); }
+  .tag { display: inline-block; font-size: .7rem; font-weight: 600; letter-spacing: .03em; color: var(--crit); background: var(--crit-soft);
+    border-radius: 999px; padding: .1rem .45rem; margin-left: .5rem; vertical-align: .1rem; }
+  .more { padding: .7rem 1.1rem; font-size: .86rem; color: var(--text-3); }
+  .allclear { display: flex; flex-direction: column; align-items: center; gap: .6rem; padding: 3.5rem 1rem; color: var(--text-2); font-size: 1.05rem; }
+  .allclear .ring { width: 2.8rem; height: 2.8rem; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); }
+  .allclear .ring .icon { width: 1.3rem; height: 1.3rem; stroke-width: 2.2; }
+  .allclear small { color: var(--text-3); font-size: .86rem; }
+  body.kiosk .finding { padding: .95rem 1.25rem; }
+  body.kiosk .finding .what { font-size: 1.15rem; }
+
   .clickable { cursor: pointer; }
 
-  footer { display: flex; gap: 1.5vw; align-items: center; font-size: .95vw; color: var(--muted); min-height: 1.4vw; }
-  footer .ack { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  footer .ack:hover { color: var(--text); }
+  footer { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; font-size: .86rem; color: var(--text-3); min-height: 1.5rem; }
+  footer .ack { display: inline-flex; align-items: center; gap: .35rem; max-width: 26rem; padding: .2rem .6rem; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line); color: var(--text-2); cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  footer .ack:hover { color: var(--text); border-color: var(--line-strong); }
 
-  /* side panel */
-  #drawer { position: fixed; top: 0; right: 0; height: 100%; width: min(640px, 92vw); background: var(--panel);
-    border-left: 1px solid var(--line); box-shadow: -10px 0 40px rgba(0,0,0,.5); transform: translateX(100%);
-    transition: transform .2s; padding: 22px 24px; overflow-y: auto; font-size: 14px; line-height: 1.45; z-index: 10; }
+  /* ---------- side panel ---------- */
+  #scrim { position: fixed; inset: 0; background: rgba(5, 6, 8, .55); backdrop-filter: blur(2px); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 9; }
+  #scrim.open { opacity: 1; pointer-events: auto; }
+  #drawer { position: fixed; top: 0; right: 0; height: 100%; width: min(640px, 94vw); background: var(--surface);
+    border-left: 1px solid var(--line-strong); box-shadow: -24px 0 60px rgba(0, 0, 0, .45); transform: translateX(100%);
+    transition: transform .22s cubic-bezier(.2, .8, .2, 1); padding: 1.6rem 1.75rem 2.5rem; overflow-y: auto; font-size: .95rem; line-height: 1.5; z-index: 10; }
   #drawer.open { transform: none; }
-  #drawer h3 { margin: 0 0 4px; font-size: 18px; }
-  #drawer .muted { color: var(--muted); }
-  #drawer .close { position: absolute; top: 14px; right: 16px; }
-  #drawer .grid { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; margin: 14px 0; }
-  #drawer .grid div:nth-child(odd) { color: var(--muted); }
-  #drawer .box { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; word-break: break-word; margin: 8px 0 14px; white-space: pre-wrap; }
-  #drawer h4 { margin: 18px 0 6px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
-  .chip { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 7px; font: 12px ui-monospace, monospace; cursor: pointer; }
-  .chip:hover { border-color: var(--muted); }
-  #drawer form { display: grid; gap: 8px; }
-  #drawer input, #drawer select { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; }
-  #drawer table { width: 100%; border-collapse: collapse; }
-  #drawer td { padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  #drawer .verdict { font-size: 16px; font-weight: 600; border-left: 4px solid var(--grey); }
-  #drawer .verdict.failed, #drawer .verdict.stuck { border-left-color: var(--crit); }
-  #drawer .verdict.review, #drawer .verdict.parent, #drawer .verdict.in_progress { border-left-color: var(--warn); }
-  #drawer .verdict.completed { border-left-color: var(--ok); }
-  #drawer .step { border-left: 4px solid var(--info); }
-  #drawer .mono { font: 12px ui-monospace, monospace; word-break: break-all; }
-  #drawer tr.fail td { color: #ff9c9c; }
+  #drawer h3 { margin: 0 2.5rem .35rem 0; font-size: 1.2rem; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; }
+  #drawer h3.mono { font-size: 1rem; }
+  #drawer .muted { color: var(--text-2); }
+  #drawer .meta { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; color: var(--text-2); font-size: .88rem; }
+  #drawer .meta .sep { color: var(--text-3); }
+  #drawer .close { position: absolute; top: 1.1rem; right: 1.1rem; width: 2.15rem; padding: 0; justify-content: center; }
+  #drawer .back { margin-bottom: 1rem; }
+  #drawer .grid { display: grid; grid-template-columns: 7.5rem 1fr; row-gap: .6rem; column-gap: 1rem; margin: 1.35rem 0;
+    padding: 1rem 1.1rem; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+  #drawer .grid > div:nth-child(odd) { color: var(--text-3); font-size: .86rem; }
+  #drawer .grid > div:nth-child(even) { font-weight: 500; }
+  #drawer .box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem 1rem; word-break: break-word; margin: .5rem 0 1rem; white-space: pre-wrap; }
+  #drawer h4 { margin: 1.6rem 0 .55rem; font-size: .8rem; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
+  #drawer .verdict { font-size: 1.02rem; font-weight: 500; position: relative; padding-left: 1.6rem; }
+  #drawer .verdict::before { content: ""; position: absolute; left: .6rem; top: .85rem; bottom: .85rem; width: 2px; border-radius: 2px; background: var(--grey); }
+  #drawer .verdict.failed::before, #drawer .verdict.stuck::before { background: var(--crit); }
+  #drawer .verdict.review::before, #drawer .verdict.parent::before, #drawer .verdict.in_progress::before { background: var(--warn); }
+  #drawer .verdict.completed::before { background: var(--ok); }
+  #drawer .step { position: relative; padding-left: 1.6rem; }
+  #drawer .step::before { content: ""; position: absolute; left: .6rem; top: .8rem; bottom: .8rem; width: 2px; border-radius: 2px; background: var(--info); }
+  #drawer .mono { font-family: var(--mono); font-size: .85rem; word-break: break-all; }
+  #drawer table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  #drawer td { padding: .55rem .4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  #drawer td:first-child { padding-left: 0; }
+  #drawer tr.fail td { color: #ffa8a8; }
   #drawer td.nowrap { white-space: nowrap; }
-  #drawer tr.clickable:hover { background: var(--panel2); }
-  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line);
-    padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; font-size: 14px; z-index: 20; }
+  #drawer tr.clickable:hover td { background: var(--hover); }
+  .links { display: flex; flex-direction: column; gap: .4rem; }
+  /* Links must read as links: blue text and icon, underline on hover. */
+  .glink { display: flex; align-items: center; justify-content: space-between; gap: .8rem; color: var(--info); text-decoration: none;
+    background: var(--info-soft); border: 1px solid rgba(126, 166, 245, .22); border-radius: var(--radius-sm); padding: .6rem .8rem; font-size: .9rem; font-weight: 500; }
+  .glink .icon { color: var(--info); }
+  .glink:hover { border-color: rgba(126, 166, 245, .5); background: rgba(126, 166, 245, .18); }
+  .glink:hover span { text-decoration: underline; text-underline-offset: 3px; }
+  .rowlink { color: var(--info) !important; }
+  .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .chip { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .2rem .5rem;
+    font: .8rem var(--mono); color: var(--text-2); cursor: pointer; transition: border-color .12s, color .12s; }
+  .chip:hover { border-color: var(--line-strong); color: var(--text); }
+  .chip.action { font-family: var(--font); color: var(--info); }
+  #drawer form { display: grid; gap: .9rem; padding: 1rem 1.1rem; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+  #drawer form button { justify-self: start; }
+  #drawer .field { display: grid; gap: .35rem; }
+  #drawer .field span { font-size: .82rem; color: var(--text-3); }
+  #drawer input, #drawer select { width: 100%; }
+  #drawer .hint { font-size: .85rem; color: var(--text-3); }
+
+  #toast { position: fixed; bottom: 1.5rem; left: 50%; transform: translate(-50%, .5rem); background: var(--text); color: var(--bg);
+    padding: .55rem 1rem; border-radius: 999px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none;
+    font-size: .9rem; font-weight: 500; z-index: 20; box-shadow: 0 10px 30px rgba(0, 0, 0, .4); }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 900px) {
+    body { padding: 1rem; }
+    .search input { width: 11rem; }
+    .finding { grid-template-columns: .55rem minmax(0, 1fr) auto; row-gap: .2rem; }
+    .finding .sdot { grid-row: 1 / span 2; }
+    .finding .env { grid-column: 2; grid-row: 1; font-size: .8rem; }
+    .finding .what { grid-column: 2; grid-row: 2; }
+    .finding .age, .finding .right, .cols { display: none; }
+    .finding .count { grid-column: 3; grid-row: 1 / span 2; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Pipeline Watch</h1>
+  <div class="brand">
+    <div class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></div>
+    <div><h1>Pipeline Watch</h1><div id="summary">Loading…</div></div>
+  </div>
   <button id="filter" class="ui" title="Clear filter"></button>
   <span class="spacer"></span>
-  <div id="paused">PAUSED — no checks are running</div>
-  <div id="stale">Data is stale — watcher not responding</div>
-  <form id="trace-form" class="ui" title="DocTrace: where is this document now, and what happened to it">
-    <select id="trace-env"></select><input id="trace-id" placeholder="Trace a doc or request id" autocomplete="off"></form>
-  <label class="ui toggle" title="Hide issues that already existed when the service started">
-    <input type="checkbox" id="since-start"> Only since service start<span id="since-note"></span></label>
-  <a id="btn-mongo" href="mongo.html" title="Mongo health of every prod"><span class="dot"></span><span id="mongo-label">Mongo health</span></a>
-  <button class="ui" id="btn-history">Resolved / Checks</button>
+  <form id="trace-form" class="search ui" title="DocTrace: where is this document now, and what happened to it">
+    <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+    <select id="trace-env" aria-label="Environment"></select>
+    <input id="trace-id" placeholder="Trace a document or request id" autocomplete="off" aria-label="Document or request id">
+  </form>
+  <label class="ui switch" title="Hide issues that already existed when the service started">
+    <input type="checkbox" id="since-start"> Since start<span id="since-note"></span></label>
+  <nav class="navlinks">
+    <a class="btn ghost" id="btn-mongo" href="mongo.html" title="Mongo health of every prod"><span class="sdot"></span><span id="mongo-label">Mongo health</span></a>
+    <a class="btn ghost ui" id="btn-ntp" href="ntp.html" title="NTP / skip rate per client, last 30 days">NTP rates</a>
+    <button class="ghost ui" id="btn-history">History</button>
+  </nav>
   <div id="clock"></div>
 </header>
+<div id="paused" class="banner warn">Paused — no checks are running</div>
+<div id="stale">Data is stale — the watcher is not responding</div>
 <div id="tiles"></div>
 <main>
-  <section><h2>Firing now</h2><div id="findings"></div></section>
   <section>
-    <div class="trends">
-      <div><h2>Stuck docs · 24h</h2><div id="trend-stuck"></div></div>
-      <div><h2>Failures (30 min) · 24h</h2><div id="trend-failed"></div></div>
-    </div>
-    <h2 style="margin-top:1.2vw">Info · recurring errors &amp; silent checks</h2><div id="recurring"></div>
+    <div class="sec-head"><h2>Firing now</h2><span id="firing-count" class="pill"></span>
+      <div class="cols"><span>Open for</span><span>Count</span><span class="pad"></span></div></div>
+    <div id="findings"></div>
   </section>
 </main>
 <footer id="footer"></footer>
+<div id="scrim"></div>
 <aside id="drawer" aria-hidden="true"></aside>
 <div id="toast"></div>
-
 <script>
 const REFRESH_MS = 30000, STALE_MS = 3 * 60000, IDLE_CLOSE_MS = 2 * 60000;
 const params = new URLSearchParams(location.search);
-if (params.get('kiosk') === '1') document.body.classList.add('kiosk');
+if (params.get('kiosk') === '1') { document.body.classList.add('kiosk'); document.documentElement.classList.add('kiosk'); }
 
 let data = null, resolved = [], lastOk = 0, envFilter = null, drawerView = null, lastInput = Date.now();
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const SVG = 'http://www.w3.org/2000/svg';
+const ICONS = { close: 'M6 6l12 12M18 6 6 18', ext: 'M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4',
+  chev: 'm9 6 6 6-6 6', back: 'M15 6l-6 6 6 6', check: 'M5 12.5l4.5 4.5L19 7.5' };
+const icon = (name) => { const s = document.createElementNS(SVG, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'icon ' + name);
+  const p = document.createElementNS(SVG, 'path'); p.setAttribute('d', ICONS[name]); s.append(p); return s; };
+// Makes a clickable div keyboard-reachable: tab-focusable, announced as a button, Enter/Space activates it.
+const makeClickable = (e) => { e.tabIndex = 0; e.setAttribute('role', 'button'); e.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); e.click(); } }); return e; };
+const field = (labelText, inputEl) => { const w = el('label', 'field'); w.append(el('span', null, labelText), inputEl); return w; };
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 const last = (pts) => pts && pts.length ? pts[pts.length - 1].v : null;
 const fmt = (v) => v == null ? '–' : (v >= 1000 ? (v / 1000).toFixed(1) + 'k' : String(Math.round(v)));
@@ -174,8 +253,9 @@ const ago = (iso) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
   return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : Math.floor(m / 1440) + 'd ' + Math.floor((m % 1440) / 60) + 'h';
 };
-const toast = (msg) => { const t = document.getElementById('toast'); t.textContent = msg; t.style.opacity = 1; setTimeout(() => t.style.opacity = 0, 1500); };
-const STATE_LABEL = { OK: 'healthy', WARNING: 'warning', CRITICAL: 'critical', UNREACHABLE: 'no data', STARTING: 'starting', NOT_CONFIGURED: 'not configured' };
+let toastTimer;
+const toast = (msg) => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1800); };
+const STATE_LABEL = { OK: 'Healthy', WARNING: 'Warning', CRITICAL: 'Critical', UNREACHABLE: 'No data', STARTING: 'Starting', NOT_CONFIGURED: 'Not configured' };
 const ORDER = { CRITICAL: 0, WARNING: 1, INFO: 2 };
 const allFindings = () => data ? data.envs.flatMap(e => e.findings) : [];
 const byKey = (key) => allFindings().find(f => f.key === key);
@@ -187,118 +267,143 @@ document.getElementById('since-start').checked = sinceStart;
 const isOld = (x) => sinceStart && data && x.firstSeen && new Date(x.firstSeen) < new Date(data.startedAt);
 
 /* ---------- main view ---------- */
+const SPARK_COLOR = { CRITICAL: 'var(--crit)', WARNING: 'var(--warn)', UNREACHABLE: 'var(--crit)' };
+// Stuck-docs history as a small line, so a card shows "rising" vs "steady" at a glance.
+function spark(points, state) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', 'spark'); svg.setAttribute('viewBox', '0 0 100 24'); svg.setAttribute('preserveAspectRatio', 'none');
+  const pts = (points || []).slice(-60);
+  if (pts.length < 2) return svg;
+  const max = Math.max(10, ...pts.map(p => p.v));   // floor of 10: small wobbles (0-3 docs) stay flat
+  const xy = pts.map((p, i) => [(i / (pts.length - 1)) * 100, 22 - (p.v / max) * 20]);
+  const line = xy.map(([x, y], i) => (i ? 'L' : 'M') + x.toFixed(2) + ' ' + y.toFixed(2)).join(' ');
+  const color = SPARK_COLOR[state] || 'var(--text-3)';
+  const area = document.createElementNS(SVG, 'path');
+  area.setAttribute('class', 'a'); area.setAttribute('d', line + ' L100 24 L0 24 Z'); area.setAttribute('fill', color); area.setAttribute('fill-opacity', '.08');
+  const l = document.createElementNS(SVG, 'path');
+  l.setAttribute('class', 'l'); l.setAttribute('d', line); l.setAttribute('stroke', color); l.setAttribute('stroke-opacity', state === 'OK' ? '.55' : '.9');
+  svg.append(area, l);
+  return svg;
+}
+
 function tile(env) {
-  const t = el('div', 'tile ' + env.state + (envFilter && env.env !== envFilter ? ' dim' : ''));
-  t.append(el('div', 'name', env.env), el('div', 'state', STATE_LABEL[env.state] || env.state));
-  const stats = el('div', 'stats');
-  const s = el('span'); s.append(el('b', null, fmt(last(env.trends.stuck))), ' stuck');
-  const f = el('span'); f.append(el('b', null, fmt(last(env.trends.failed30m))), ' failed');
-  stats.append(s, f); t.append(stats);
-  t.onclick = () => { envFilter = envFilter === env.env ? null : env.env; render(); };
-  return t;
-}
-
-function sparkline(points, color) {
-  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 100 20'); svg.setAttribute('preserveAspectRatio', 'none');
-  if (!points || points.length < 2) return svg;
-  const t0 = points[0].t, t1 = points[points.length - 1].t || t0 + 1, max = Math.max(1, ...points.map(p => p.v));
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', points.map((p, i) => (i ? 'L' : 'M') + ((p.t - t0) / (t1 - t0 || 1) * 100).toFixed(2) + ' ' + (19 - p.v / max * 18).toFixed(2)).join(' '));
-  path.setAttribute('fill', 'none'); path.setAttribute('stroke', color); path.setAttribute('stroke-width', '1.2'); path.setAttribute('vector-effect', 'non-scaling-stroke');
-  svg.append(path); return svg;
-}
-
-function trendRows(key, target) {
-  target.replaceChildren();
-  data.envs.filter(e => e.trends[key] && inFilter(e.env)).forEach(e => {
-    const row = el('div', 'trend'), v = last(e.trends[key]);
-    row.append(el('span', null, e.env), sparkline(e.trends[key], v > 0 ? 'var(--warn)' : 'var(--ok)'), el('span', 'now', fmt(v)));
-    target.append(row);
+  const t = el('div', 'tile ' + env.state + (envFilter === env.env ? ' sel' : envFilter ? ' dim' : ''));
+  const head = el('div', 'tile-head');
+  head.append(el('span', 'sdot ' + env.state), el('span', 'name', env.env), el('span', 'state', STATE_LABEL[env.state] || env.state));
+  const stats = el('div', 'tile-stats');
+  [['stuck', 'stuck docs'], ['failed30m', 'failed · 30m']].forEach(([k, label]) => {
+    const v = last(env.trends[k]);
+    const s = el('div', 'stat' + (!v ? ' zero' : '')); s.append(el('b', null, fmt(v)), el('span', null, label)); stats.append(s);
   });
+  t.append(head, stats, spark(env.trends.stuck, env.state));
+  t.title = 'Click to show only ' + env.env;
+  t.onclick = () => { envFilter = envFilter === env.env ? null : env.env; render(); };
+  return makeClickable(t);
+}
+
+function summary(firing) {
+  const box = document.getElementById('summary');
+  box.replaceChildren();
+  const n = (sev) => firing.filter(x => x.finding.severity === sev).length;
+  const parts = [];
+  if (n('CRITICAL')) parts.push(el('span', 'c', n('CRITICAL') + ' critical'));
+  if (n('WARNING')) parts.push(el('span', 'w', n('WARNING') + (n('WARNING') === 1 ? ' warning' : ' warnings')));
+  if (!parts.length) parts.push(el('span', 'g', 'All clear'));
+  parts.push(el('span', null, data.envs.length + ' environments'));
+  parts.forEach((p, i) => { if (i) box.append(el('span', 'sep', '·')); box.append(p); });
 }
 
 function render() {
   if (!data) return;
   document.getElementById('tiles').replaceChildren(...data.envs.map(tile));
-  document.getElementById('paused').style.display = data.paused ? 'block' : 'none';
+  document.getElementById('paused').style.display = data.paused ? 'flex' : 'none';
   const sel = document.getElementById('trace-env');
   if (!sel.options.length) data.envs.forEach(e => sel.append(new Option(e.env, e.env)));
   const f = document.getElementById('filter');
-  f.textContent = envFilter ? 'Showing ' + envFilter + ' ✕' : ''; f.classList.toggle('on', !!envFilter);
+  f.replaceChildren(); if (envFilter) f.append('Only ' + envFilter, icon('close'));
+  f.classList.toggle('on', !!envFilter);
 
   const all = allFindings().filter(x => inFilter(x.env));
   const firingAll = all.filter(x => x.finding.severity !== 'INFO' && !x.ack);
   const hiddenOld = firingAll.filter(isOld).length;
   const hiddenAll = hiddenOld + all.filter(x => x.finding.severity === 'INFO' && isOld(x)).length;
   document.getElementById('since-note').textContent = sinceStart
-    ? ' (' + hhmm(data.startedAt) + (hiddenAll ? ', ' + hiddenAll + ' older hidden' : '') + ')' : '';
+    ? ' · ' + hhmm(data.startedAt) + (hiddenAll ? ', ' + hiddenAll + ' hidden' : '') : '';
   const firing = firingAll.filter(x => !isOld(x))
     .sort((a, b) => ORDER[a.finding.severity] - ORDER[b.finding.severity] || (b.finding.count || 0) - (a.finding.count || 0));
   data.envs.filter(e => e.state === 'UNREACHABLE' && inFilter(e.env)).forEach(e =>
-    firing.unshift({ env: e.env, check: 'all', key: null, finding: { severity: 'CRITICAL', title: 'No data from env', count: 0, detail: 'all checks failing' } }));
+    firing.unshift({ env: e.env, check: 'all', key: null, finding: { severity: 'CRITICAL', title: 'No data from this environment', count: 0, detail: 'Every check is failing' } }));
+  summary(firing);
+  const fc = document.getElementById('firing-count');
+  fc.textContent = firing.length || ''; fc.className = 'pill' + (firing.some(x => x.finding.severity === 'CRITICAL') ? ' CRITICAL' : firing.length ? ' WARNING' : '');
+
   const list = document.getElementById('findings');
   list.replaceChildren();
-  if (!firing.length) list.append(el('div', 'allclear', hiddenOld ? 'No new issues since ' + hhmm(data.startedAt)
-    : envFilter ? envFilter + ' is healthy' : 'All environments healthy'));
+  if (!firing.length) {
+    const c = el('div', 'allclear'); const ring = el('div', 'ring'); ring.append(icon('check'));
+    c.append(ring, el('div', null, hiddenOld ? 'No new issues since ' + hhmm(data.startedAt) : envFilter ? envFilter + ' is healthy' : 'All environments healthy'));
+    if (hiddenOld) c.append(el('small', null, hiddenOld + ' older ' + (hiddenOld === 1 ? 'issue is' : 'issues are') + ' hidden by "Since start"'));
+    list.append(c);
+  }
   // The TV can only fit ~12 rows; at a desk show everything (the page scrolls).
   const kiosk = document.body.classList.contains('kiosk');
   firing.slice(0, kiosk ? 12 : firing.length).forEach(x => {
-    const row = el('div', 'finding');
+    const row = el('div', 'finding sev-' + x.finding.severity);
     const title = el('span', 'what', x.finding.title);
-    if (x.reopened) title.append(el('span', 'tag', 'REOPENED'));
-    const detail = [x.firstSeen ? 'since ' + hhmm(x.firstSeen) + ' (' + ago(x.firstSeen) + ')' : '', x.finding.detail].filter(Boolean).join(' · ');
-    if (detail) title.append(el('span', 'detail', detail));
+    if (x.reopened) title.append(el('span', 'tag', 'Reopened'));
+    if (x.finding.detail) title.append(el('span', 'detail', x.finding.detail));
+    const age = el('span', 'age', x.firstSeen ? ago(x.firstSeen) : '');
+    if (x.firstSeen) age.title = 'Since ' + when(x.firstSeen);
     const right = el('span', 'right');
     const first = (x.finding.links || [])[0];
     if (first) {
       // Quick access on a desk; hidden in kiosk mode (class "ui").
-      const a = el('a', 'rowlink ui', 'Grafana ↗'); a.href = first.url; a.target = '_blank'; a.rel = 'noopener'; a.title = first.label;
+      const a = el('a', 'rowlink ui', 'Grafana'); a.append(icon('ext')); a.href = first.url; a.target = '_blank'; a.rel = 'noopener'; a.title = first.label;
       a.onclick = (e) => e.stopPropagation();
       right.append(a);
     }
-    right.append(el('span', 'count', x.finding.count ? fmt(x.finding.count) : ''));
-    row.append(el('span', 'dot ' + x.finding.severity), el('span', 'env', x.env), title, right);
-    if (x.key) row.onclick = () => openIssue(x.key);
+    if (x.key) right.append(icon('chev'));
+    row.append(el('span', 'sdot ' + x.finding.severity), el('span', 'env', x.env), title, age,
+      el('span', 'count', x.finding.count ? fmt(x.finding.count) : ''), right);
+    if (x.key) { row.onclick = () => openIssue(x.key); makeClickable(row); }
     list.append(row);
   });
-  if (kiosk && firing.length > 12) list.append(el('div', 'detail', '+ ' + (firing.length - 12) + ' more'));
-
-  const rec = document.getElementById('recurring');
-  rec.replaceChildren();
-  const recurringAll = all.filter(x => x.finding.severity === 'INFO');
-  const recurringOld = recurringAll.filter(isOld).length;
-  recurringAll.filter(x => !isOld(x)).sort((a, b) => b.finding.count - a.finding.count).slice(0, document.body.classList.contains('kiosk') ? 6 : undefined).forEach(x => {
-    const row = el('div', 'recurring clickable');
-    row.append(el('span', 'env', x.env), el('span', 'what', x.finding.title), el('span', 'now', fmt(x.finding.count)));
-    row.onclick = () => openIssue(x.key);
-    rec.append(row);
-  });
-  if (!rec.children.length) rec.append(el('div', 'detail', recurringOld ? 'none new since ' + hhmm(data.startedAt) : 'none'));
-  if (recurringOld && rec.children.length) rec.append(el('div', 'detail', recurringOld + ' older hidden'));
-
-  trendRows('stuck', document.getElementById('trend-stuck'));
-  trendRows('failed30m', document.getElementById('trend-failed'));
+  if (kiosk && firing.length > 12) list.append(el('div', 'more', '+ ' + (firing.length - 12) + ' more'));
 
   const foot = document.getElementById('footer');
   foot.replaceChildren();
   const acked = all.filter(x => x.ack);
   if (acked.length) {
-    foot.append(el('span', null, acked.length + ' acknowledged:'));
-    acked.forEach(x => { const a = el('span', 'ack', x.env + ' · ' + x.finding.title + ' (' + x.ack.by + ')'); a.onclick = () => openIssue(x.key); foot.append(a); });
+    foot.append(el('span', null, 'Acknowledged'));
+    acked.forEach(x => { const a = el('span', 'ack', x.env + ' · ' + x.finding.title + ' — ' + x.ack.by); a.title = x.ack.reason || ''; a.onclick = () => openIssue(x.key); foot.append(a); });
   }
   if (drawerView) drawerView();   // keep an open panel in sync with fresh data
 }
 
 /* ---------- side panel ---------- */
 const drawer = document.getElementById('drawer');
-function openDrawer(build) { drawerView = build; build(); drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); }
-function closeDrawer() { drawerView = null; drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); }
+const scrim = document.getElementById('scrim');
+scrim.onclick = () => closeDrawer();
+function showDrawer() { drawer.classList.add('open'); scrim.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); }
+function openDrawer(build) { drawerView = build; build(); showDrawer(); }
+function closeDrawer() { drawerView = null; drawer.classList.remove('open'); scrim.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); }
+function closeButton() { const b = el('button', 'close ghost'); b.title = 'Close'; b.append(icon('close')); b.onclick = closeDrawer; return b; }
+// A line of small facts under a panel title, e.g. "[Critical] auprod · stuck-docs".
+function meta(...parts) {
+  const m = el('div', 'meta');
+  parts.filter(Boolean).forEach((p, i) => { if (i && !(p instanceof Node)) m.append(el('span', 'sep', '·')); m.append(p); });
+  return m;
+}
+function linkList(links) {
+  const box = el('div', 'links');
+  links.forEach(l => { const a = el('a', 'glink'); a.append(el('span', null, l.label), icon('ext')); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; box.append(a); });
+  return box;
+}
 
 function chips(ids, env, back) {
   const box = el('div', 'chips');
   ids.forEach(id => { const c = el('span', 'chip', id); c.title = 'Click to trace this document'; c.onclick = () => openTrace(env, id, back); box.append(c); });
-  if (ids.length > 1) { const all = el('span', 'chip', 'copy all'); all.onclick = () => copy(ids.join('\n'), 'Copied ' + ids.length + ' ids'); box.append(all); }
+  if (ids.length > 1) { const all = el('span', 'chip action', 'Copy all'); all.onclick = () => copy(ids.join('\n'), 'Copied ' + ids.length + ' ids'); box.append(all); }
   return box;
 }
 async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast('Copy failed — select manually'); } }
@@ -306,41 +411,37 @@ async function copy(text, msg) { try { await navigator.clipboard.writeText(text)
 function openIssue(key) {
   openDrawer(() => {
     const x = byKey(key);
-    drawer.replaceChildren();
-    const close = el('button', 'close', '✕'); close.onclick = closeDrawer; drawer.append(close);
+    drawer.replaceChildren(closeButton());
     if (!x) { drawer.append(el('h3', null, 'Resolved'), el('p', 'muted', 'This issue is no longer active.')); return; }
-    const h = el('h3', null, x.finding.title); if (x.reopened) h.append(el('span', 'tag', 'REOPENED'));
-    drawer.append(h, el('div', 'muted', x.env + ' · ' + x.check + ' · ' + x.finding.severity.toLowerCase()));
+    const h = el('h3', null, x.finding.title); if (x.reopened) h.append(el('span', 'tag', 'Reopened'));
+    const sev = el('span', 'pill ' + x.finding.severity, x.finding.severity.charAt(0) + x.finding.severity.slice(1).toLowerCase());
+    drawer.append(h, meta(sev, x.env, x.check));
     const g = el('div', 'grid');
     [['Count', x.finding.count ? String(x.finding.count) : '–'],
-     ['First seen', x.firstSeen ? when(x.firstSeen) + ' (' + ago(x.firstSeen) + ' ago)' : '–'],
-     ['Last seen', x.lastSeen ? when(x.lastSeen) + ' (' + ago(x.lastSeen) + ' ago)' : '–']].forEach(([k, v]) => g.append(el('div', null, k), el('div', null, v)));
+     ['First seen', x.firstSeen ? when(x.firstSeen) + ' · ' + ago(x.firstSeen) + ' ago' : '–'],
+     ['Last seen', x.lastSeen ? when(x.lastSeen) + ' · ' + ago(x.lastSeen) + ' ago' : '–']].forEach(([k, v]) => g.append(el('div', null, k), el('div', null, v)));
     drawer.append(g);
     if (x.finding.firstStep) drawer.append(el('h4', null, 'First step'), el('div', 'box step', x.finding.firstStep));
     if (x.finding.detail) drawer.append(el('h4', null, 'Detail'), el('div', 'box', x.finding.detail));
     const links = x.finding.links || [];
-    if (links.length) {
-      drawer.append(el('h4', null, 'Open in Grafana'));
-      const box = el('div', 'links');
-      links.forEach(l => { const a = el('a', 'glink', l.label + ' ↗'); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; box.append(a); });
-      drawer.append(box);
-    }
+    if (links.length) drawer.append(el('h4', null, 'Open in Grafana'), linkList(links));
     const ids = x.finding.sampleIds || [];
-    drawer.append(el('h4', null, 'Sample doc IDs (' + ids.length + ') · click one to trace it'));
+    drawer.append(el('h4', null, 'Sample documents' + (ids.length ? ' (' + ids.length + ') — click one to trace it' : '')));
     drawer.append(ids.length ? chips(ids, x.env, () => openIssue(key)) : el('div', 'muted', 'None for this kind of issue.'));
 
     if (x.finding.severity === 'INFO') return;
     drawer.append(el('h4', null, 'Acknowledge'));
     if (x.ack) {
       drawer.append(el('div', 'box', x.ack.by + ' · until ' + when(x.ack.until) + '\n' + x.ack.reason));
-      const b = el('button', null, 'Un-acknowledge (put back on the board)'); b.onclick = () => unack(key); drawer.append(b);
+      const b = el('button', null, 'Put back on the board'); b.onclick = () => unack(key); drawer.append(b);
     } else {
       const form = el('form');
       const by = el('input'); by.placeholder = 'Your name'; by.required = true; by.value = store.get('ack-by') || '';
-      const reason = el('input'); reason.placeholder = 'Why — ticket, who is on it…'; reason.required = true;
+      const reason = el('input'); reason.placeholder = 'Ticket, who is on it…'; reason.required = true;
       const hours = el('select'); [['1', '1 hour'], ['4', '4 hours'], ['24', '24 hours'], ['72', '3 days']].forEach(([v, t]) => hours.append(new Option(t, v, false, v === '4')));
-      const submit = el('button', null, 'Acknowledge');
-      form.append(by, reason, hours, el('div', 'muted', 'Hidden from "Firing now" until then — back sooner if it turns critical or its count doubles.'), submit);
+      const submit = el('button', 'primary', 'Acknowledge');
+      form.append(field('Your name', by), field('Why', reason), field('For', hours),
+        el('div', 'hint', 'Hidden from "Firing now" until then. It comes back sooner if it turns critical or its count doubles.'), submit);
       form.onsubmit = async (ev) => {
         ev.preventDefault();
         store.set('ack-by', by.value.trim());
@@ -362,8 +463,8 @@ async function openTrace(env, id, back) {
   drawerView = null;   // a trace is a snapshot: don't rebuild it on every refresh
   // Never spin forever: show the seconds, give up after 45 s with a Retry button.
   const waiting = el('p', 'muted', 'Tracing ' + id + ' in ' + env + '…');
-  drawer.replaceChildren(waiting);
-  drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false');
+  drawer.replaceChildren(closeButton(), waiting);
+  showDrawer();
   const started = Date.now();
   const tick = setInterval(() => { waiting.textContent = 'Tracing ' + id + ' in ' + env + '… ' + Math.round((Date.now() - started) / 1000) + ' s'; }, 1000);
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 45000);
@@ -377,35 +478,29 @@ async function openTrace(env, id, back) {
       : 'Trace request failed (is the watcher running?)' };
   } finally { clearInterval(tick); clearTimeout(timer); }
   const again = () => openTrace(env, id, back);
-  drawer.replaceChildren();
-  const close = el('button', 'close', '✕'); close.onclick = closeDrawer; drawer.append(close);
-  if (back) { const b = el('button', null, '← back'); b.onclick = back; drawer.append(b); }
+  drawer.replaceChildren(closeButton());
+  if (back) { const b = el('button', 'ghost back'); b.append(icon('back'), 'Back'); b.onclick = back; drawer.append(b); }
   drawer.append(el('h3', 'mono', t.doc ? t.doc.id : id));
   if (t.error) {
     const retry = el('button', null, 'Retry'); retry.onclick = again;
-    drawer.append(el('div', 'muted', env), el('div', 'box', t.error), retry); return;
+    drawer.append(meta(env), el('div', 'box', t.error), retry); return;
   }
   const d = t.doc, s = t.summary;
-  drawer.append(el('div', 'muted', [t.env, d.client, d.model].filter(Boolean).join(' · ')));
+  drawer.append(meta(t.env, d.client, d.model));
   drawer.append(el('div', 'box verdict ' + s.state, s.verdict));
   if (s.firstStep) drawer.append(el('h4', null, 'First step'), el('div', 'box step', s.firstStep));
   const g = el('div', 'grid');
   const row = (k, v) => { if (v != null && v !== '') g.append(el('div', null, k), typeof v === 'string' ? el('div', null, v) : v); };
   row('Status', d.status + (d.subStatus ? ' · ' + d.subStatus : '') + (d.active ? '' : ' (inactive)'));
-  row('Created', d.created ? when(d.created) + ' (' + ago(d.created) + ' ago)' : null);
-  row('Last change', d.lastModified ? when(d.lastModified) + ' (' + ago(d.lastModified) + ' ago)' : null);
+  row('Created', d.created ? when(d.created) + ' · ' + ago(d.created) + ' ago' : null);
+  row('Last change', d.lastModified ? when(d.lastModified) + ' · ' + ago(d.lastModified) + ' ago' : null);
   if (d.requestId && d.requestId !== d.id) row('Request', el('div', 'mono', d.requestId));
-  if (d.parentId) { const p = el('span', 'chip', d.parentId); p.onclick = () => openTrace(t.env, d.parentId, again); row('Parent', p); }
-  if (d.stp != null) row('STP', d.stp ? 'yes' : 'no');
-  if (d.callbackOk != null) row('Callback', d.callbackOk ? 'delivered' : 'not delivered');
+  if (d.parentId) { const p = el('span', 'chip', d.parentId); p.onclick = () => openTrace(t.env, d.parentId, again); const w = el('div'); w.append(p); row('Parent', w); }
+  if (d.stp != null) row('STP', d.stp ? 'Yes' : 'No');
+  if (d.callbackOk != null) row('Callback', d.callbackOk ? 'Delivered' : 'Not delivered');
   if (d.replayRequestedOn) row('Replayed', when(d.replayRequestedOn));
   drawer.append(g);
-  if ((t.links || []).length) {
-    drawer.append(el('h4', null, 'Open in Grafana'));
-    const box = el('div', 'links');
-    t.links.forEach(l => { const a = el('a', 'glink', l.label + ' ↗'); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; box.append(a); });
-    drawer.append(box);
-  }
+  if ((t.links || []).length) drawer.append(el('h4', null, 'Open in Grafana'), linkList(t.links));
   if ((t.matches || []).length > 1) {
     drawer.append(el('h4', null, 'Documents in this request (' + t.matches.length + ')'));
     drawer.append(chips(t.matches.map(m => m.id), t.env, again));
@@ -421,7 +516,7 @@ async function openTrace(env, id, back) {
     drawer.append(tb);
   }
   // One row per step (and run): per-page steps are folded, e.g. "ConvertPdfToImageHandler · 104 pages".
-  drawer.append(el('h4', null, 'Timeline (' + t.timeline.length + ' steps · ' + t.auditRows + ' audit rows)'));
+  drawer.append(el('h4', null, 'Timeline · ' + t.timeline.length + ' steps, ' + t.auditRows + ' audit rows'));
   if (t.truncated) drawer.append(el('div', 'muted', 'Very long history: only the oldest ' + (t.auditRows - 1) + ' rows and the newest are shown.'));
   if (!t.timeline.length) drawer.append(el('div', 'muted', 'No audit rows for this document.'));
   else {
@@ -455,26 +550,27 @@ async function unack(key) {
 
 function openHistory() {
   openDrawer(() => {
-    drawer.replaceChildren();
-    const close = el('button', 'close', '✕'); close.onclick = closeDrawer; drawer.append(close);
-    drawer.append(el('h3', null, 'Resolved · last 24h' + (envFilter ? ' · ' + envFilter : '')));
+    drawer.replaceChildren(closeButton());
+    drawer.append(el('h3', null, 'Resolved in the last 24 hours'), meta(envFilter || 'All environments'));
     const res = resolved.filter(r => inFilter(r.env));
-    if (!res.length) drawer.append(el('p', 'muted', 'Nothing resolved in the last 24h.'));
+    if (!res.length) drawer.append(el('p', 'muted', 'Nothing resolved in the last 24 hours.'));
     else {
       const t = el('table');
       res.forEach(r => {
-        const tr = el('tr'), d = el('td'); d.append(el('span', 'dot ' + r.severity));
-        const what = el('td'); what.append(el('div', null, r.env + ' · ' + r.title), el('div', 'muted', 'active ' + (r.firstSeen ? when(r.firstSeen) : '?') + ' → resolved ' + when(r.resolvedAt)));
+        const tr = el('tr'), d = el('td'); d.style.width = '1.2rem'; d.style.paddingTop = '.85rem'; d.append(el('span', 'sdot ' + r.severity));
+        const what = el('td'); what.append(el('div', null, r.env + ' · ' + r.title), el('div', 'muted', (r.firstSeen ? when(r.firstSeen) : '?') + ' → resolved ' + when(r.resolvedAt)));
+        // The docs it last listed: click one to see where it is now (DocTrace).
+        if (r.sampleIds && r.sampleIds.length) { const c = chips(r.sampleIds, r.env, openHistory); c.style.marginTop = '.45rem'; what.append(c); }
         tr.append(d, what); t.append(tr);
       });
       drawer.append(t);
     }
     const checks = data.envs.filter(e => inFilter(e.env)).flatMap(e => e.checks.map(c => ({ env: e.env, ...c })));
     const bad = checks.filter(c => !c.ok);
-    drawer.append(el('h4', null, 'Checks: ' + (checks.length - bad.length) + ' ok, ' + bad.length + ' failing'));
+    drawer.append(el('h4', null, 'Checks · ' + (checks.length - bad.length) + ' ok, ' + bad.length + ' failing'));
     if (bad.length) {
       const t = el('table');
-      bad.forEach(c => { const tr = el('tr'); const w = el('td'); w.append(el('div', null, c.env + ' · ' + c.check), el('div', 'muted', c.error || '')); tr.append(w, el('td', 'muted', c.lastSuccess ? 'ok ' + ago(c.lastSuccess) + ' ago' : 'never ok')); t.append(tr); });
+      bad.forEach(c => { const tr = el('tr'); const w = el('td'); w.append(el('div', null, c.env + ' · ' + c.check), el('div', 'muted', c.error || '')); tr.append(w, el('td', 'muted nowrap', c.lastSuccess ? 'ok ' + ago(c.lastSuccess) + ' ago' : 'never ok')); t.append(tr); });
       drawer.append(t);
     }
   });
@@ -503,7 +599,7 @@ async function refresh() {
   refreshMongo();
 }
 
-/** The Mongo button's colour and label: worst status across prods, e.g. "Mongo · 1 critical". */
+/** The Mongo link's dot and label: worst status across prods, e.g. "Mongo · 1 critical". */
 async function refreshMongo() {
   try {
     const res = await fetch('api/mongo', { cache: 'no-store' });
@@ -512,16 +608,17 @@ async function refreshMongo() {
     const n = (st) => envs.filter(e => e.status === st).length;
     const worst = n('CRITICAL') ? 'CRITICAL' : n('WARNING') ? 'WARNING' : envs.length && n('OK') === envs.length ? 'OK' : 'UNKNOWN';
     const btn = document.getElementById('btn-mongo');
-    btn.className = worst;
+    btn.className = 'btn ghost ' + worst;
+    btn.querySelector('.sdot').className = 'sdot ' + worst;
     const bad = [['CRITICAL', 'critical'], ['WARNING', 'warning']].filter(([st]) => n(st)).map(([st, l]) => n(st) + ' ' + l);
-    document.getElementById('mongo-label').textContent = 'Mongo health' + (bad.length ? ' · ' + bad.join(', ') : '');
+    document.getElementById('mongo-label').textContent = 'Mongo' + (bad.length ? ' · ' + bad.join(', ') : '');
     btn.title = envs.filter(e => e.status === 'CRITICAL' || e.status === 'WARNING')
       .map(e => e.env + ': ' + e.problems.join('; ')).join('\n') || 'Mongo health of every prod';
-  } catch (e) { /* the button just keeps its last state */ }
+  } catch (e) { /* the link just keeps its last state */ }
 }
 
 setInterval(() => {
-  document.getElementById('clock').textContent = new Date().toLocaleString();
+  document.getElementById('clock').textContent = new Date().toLocaleString([], { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   document.getElementById('stale').style.display = Date.now() - lastOk > STALE_MS ? 'block' : 'none';
   // The TV must drift back to its clean view: close the panel and clear filters after 2 idle minutes.
   if (Date.now() - lastInput > IDLE_CLOSE_MS && (drawer.classList.contains('open') || envFilter)) { closeDrawer(); envFilter = null; render(); }

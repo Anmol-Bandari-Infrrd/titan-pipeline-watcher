@@ -12,7 +12,7 @@ public final class TestProps {
     public static WatcherProperties props() {
         return new WatcherProperties(List.of(), 168, List.of("To be reviewed"), List.of("page_classification"), 30,
                 Map.of("GENIE", 45, "OCROutputConsumer", 20), 0.7, 20, List.of("core"), List.of("orch"),
-                List.of(), "./target/test.paused", THRESHOLDS);
+                List.of(), "./target/test.paused", THRESHOLDS, List.of());
     }
 
     private TestProps() {

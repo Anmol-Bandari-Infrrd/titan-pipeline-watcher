@@ -4,50 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mongo Health</title>
+<link rel="stylesheet" href="theme.css">
 <style>
-  :root {
-    --bg: #0b0e13; --panel: #141922; --panel2: #1a2029; --line: #232b38; --text: #e6e9ef; --muted: #8a94a6;
-    --ok: #2fbf71; --warn: #f0a33a; --crit: #ef4b4b; --grey: #5b6474; --info: #5b8def;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
-  body { padding: 20px 16px; max-width: 1700px; margin: 0 auto; }
-  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
-  h1 { margin: 0; font-size: 24px; font-weight: 600; }
-  a.back { color: var(--text); text-decoration: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font-size: 14px; }
-  a.back:hover { border-color: var(--muted); }
-  .spacer { flex: 1; }
-  .muted { color: var(--muted); }
-  #summary { font-size: 14px; }
-  #stale { display: none; background: var(--crit); color: #fff; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 14px; }
-  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
+  body { padding: 1.75rem 1.5rem 3rem; max-width: 1700px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+  h1 { margin: 0 0 0 .25rem; font-size: 1.35rem; font-weight: 600; letter-spacing: -.015em; }
+  #summary { font-size: .9rem; }
+  #updated { font-size: .86rem; color: var(--text-3); }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr)); gap: 1rem; }
   @media (max-width: 440px) { #grid { grid-template-columns: 1fr; } }
-  .card { background: var(--panel); border-radius: 10px; padding: 14px 16px; border-left: 6px solid var(--grey); min-width: 0; }
-  .card.OK { border-left-color: var(--ok); } .card.WARNING { border-left-color: var(--warn); } .card.CRITICAL { border-left-color: var(--crit); }
-  .head { display: flex; align-items: baseline; gap: 10px; }
-  .env { font-size: 20px; font-weight: 600; }
-  .pill { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; font-weight: 700; color: var(--grey); }
-  .OK .pill { color: var(--ok); } .WARNING .pill { color: var(--warn); } .CRITICAL .pill { color: var(--crit); }
-  .problems { margin: 10px 0 4px; padding: 0; list-style: none; font-size: 14px; }
-  .problems li { padding: 6px 8px; border-radius: 6px; background: var(--bg); margin-bottom: 4px; }
-  .CRITICAL .problems li { border-left: 3px solid var(--crit); } .WARNING .problems li { border-left: 3px solid var(--warn); }
-  .members { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-  .member { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); }
-  .member.down { border-color: var(--crit); color: var(--crit); }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  td { padding: 5px 0; border-top: 1px solid var(--line); vertical-align: top; }
-  td:first-child { color: var(--muted); width: 38%; padding-right: 10px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.25rem; min-width: 0; }
+  .card.WARNING { border-color: rgba(230, 166, 80, .3); }
+  .card.CRITICAL { border-color: rgba(240, 106, 106, .4); background: linear-gradient(180deg, rgba(240, 106, 106, .06), transparent 40%), var(--surface); }
+  .head { display: flex; align-items: center; gap: .6rem; }
+  .env { font-size: 1.15rem; font-weight: 600; letter-spacing: -.01em; }
+  .card .pill { margin-left: auto; text-transform: capitalize; }
+  .card.OK .pill { color: var(--ok); background: var(--ok-soft); }
+  .card.WARNING .pill { color: var(--warn); background: var(--warn-soft); }
+  .card.CRITICAL .pill { color: var(--crit); background: var(--crit-soft); }
+  .problems { margin: .9rem 0 .3rem; padding: 0; list-style: none; font-size: .92rem; display: grid; gap: .35rem; }
+  .problems li { padding: .5rem .7rem; border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--line); }
+  .CRITICAL .problems li { color: #ffc9c9; border-color: rgba(240, 106, 106, .25); }
+  .WARNING .problems li { color: #ffe1b8; border-color: rgba(230, 166, 80, .22); }
+  .members { display: flex; flex-wrap: wrap; gap: .35rem; margin: .9rem 0; }
+  .member { font-size: .8rem; padding: .2rem .6rem; border-radius: 999px; background: var(--surface-2); color: var(--text-2); }
+  .member.down { background: var(--crit-soft); color: var(--crit); }
+  table { font-size: .9rem; }
+  td { padding: .45rem 0; border-top: 1px solid var(--line); vertical-align: top; font-variant-numeric: tabular-nums; }
+  td:first-child { color: var(--text-3); width: 38%; padding-right: .75rem; }
   .w { color: var(--warn); } .c { color: var(--crit); }
-  .disk { margin: 3px 0 6px; }
-  .bar { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin-top: 3px; }
-  .bar i { display: block; height: 100%; background: var(--ok); }
+  .disk { margin: .2rem 0 .6rem; }
+  .bar { height: 4px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin-top: .35rem; }
+  .bar i { display: block; height: 100%; background: var(--ok); border-radius: 999px; }
   .bar i.w { background: var(--warn); } .bar i.c { background: var(--crit); }
-  .note { font-size: 12px; color: var(--muted); margin-top: 18px; line-height: 1.5; }
 </style>
 </head>
 <body>
 <header>
-  <a class="back" href="./">← Pipeline Watch</a>
+  <a class="back" href="./"><svg class="icon" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Pipeline Watch</a>
   <a class="back" href="indexes.html">Indexes</a>
   <h1>Mongo health</h1>
   <span id="summary" class="muted"></span>
@@ -86,7 +80,7 @@ function card(h) {
   if (h.problems.length) { const ul = el('ul', 'problems'); h.problems.forEach(p => ul.append(el('li', null, p))); c.append(ul); }
   if (!s) return c;
   const m = el('div', 'members');
-  s.members.forEach(x => m.append(el('span', 'member' + (x.healthy ? '' : ' down'), x.name + ' · ' + x.state + (x.healthy ? ' ✓' : ' ✗'))));
+  s.members.forEach(x => m.append(el('span', 'member' + (x.healthy ? '' : ' down'), x.name + ' · ' + x.state)));
   c.append(m);
   const tb = el('table');
   row(tb, 'Replication lag', num(s.lagNow) + ' s now · max ' + num(s.lagMax1h) + ' s in 1 h', s.lag5m > 30 ? 'c' : s.lagNow > 30 ? 'w' : null);

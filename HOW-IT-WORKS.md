@@ -29,14 +29,14 @@ Flow diagrams are kept separately in [DIAGRAMS.md](DIAGRAMS.md).
 10. [How it talks to Grafana](#10-how-it-talks-to-grafana)
 11. [How checks are run (the scheduler)](#11-how-checks-are-run-the-scheduler)
 12. [What every check has in common](#12-what-every-check-has-in-common)
-13. [The 14 checks, one by one](#13-the-14-checks-one-by-one)
+13. [The 15 checks, one by one](#13-the-15-checks-one-by-one)
 14. [The error list](#14-the-error-list-constantserrorcatalogjava)
 15. [Issues, colours and history (the status board)](#15-issues-colours-and-history-the-status-board)
 16. [Acknowledging an issue](#16-acknowledging-an-issue)
 17. [The dashboard page](#17-the-dashboard-page)
 18. [DocTrace: following one document](#18-doctrace-following-one-document)
 19. [The Mongo health page](#19-the-mongo-health-page)
-20. [The indexes page](#20-the-indexes-page)
+20. [The indexes and NTP rates pages](#20-the-indexes-and-ntp-rates-pages)
 21. [Web addresses (API)](#21-web-addresses-api)
 22. [Files it saves](#22-files-it-saves)
 23. [When things go wrong](#23-when-things-go-wrong)
@@ -214,9 +214,9 @@ statistics into Prometheus numbers.
 | **Ready / unacked messages** | Ready = waiting to be picked up. Unacked = picked up but not finished yet. |
 | **Dead-letter queue (DLQ)** | Where messages go after failing too often. |
 | **HTTP 5xx** | A server error answer from a web service. |
-| **HTTP 401 / 403** | "Not logged in" / "not allowed": usually a client using an expired key. |
+| **HTTP 401 / 403** | "Not logged in" / "not allowed": a user's expired login in the web UI, or a client calling the API with an expired key. |
 | **LLM** | A large language model (an AI model), e.g. Gemini or GPT. |
-| **Check** | One kind of health test in the watcher, e.g. "are documents stuck?". There are 14. |
+| **Check** | One kind of health test in the watcher, e.g. "are documents stuck?". There are 15. |
 | **Finding / issue** | A problem a check found, e.g. "9 docs stuck at GENIE_VISION". |
 | **Severity** | **CRITICAL** (red), **WARNING** (amber) or **INFO** (information only, never colours anything). |
 | **First step** | Advice on what a person should do first about an issue. |
@@ -235,7 +235,7 @@ It's **one Java (Spring Boot) application** that:
 
 1. **Connects** to every prod's database (Mongo, the secondary only) and monitoring website (Grafana).
 2. **Checks** each prod every few minutes for known kinds of problems: 13 checks that can put issues on the board,
-   plus a 14th that only keeps an inventory of Mongo indexes for its own page.
+   plus 2 that only fill their own pages: Mongo indexes, and each client's NTP rate.
 3. **Shows** the results on one web page, made for a TV, with a **first step** and **Grafana links** for each problem.
 4. **Traces** any single document on request (**DocTrace**): where it is now, every step it went through, and what
    went wrong.
@@ -262,7 +262,7 @@ What it does **not** do:
  │   Pipeline Watcher   │─────────►│                                                 │
  │                      │          │   Grafana ──► Prometheus (numbers)              │
  │  CheckRunner (timer) │─────────►│          └──► Loki       (log lines)            │
- │  14 checks           │  reads   │                                                 │
+ │  15 checks           │  reads   │                                                 │
  │  StatusBoard (memory)│          └─────────────────────────────────────────────────┘
  │  web pages + API     │
  └──────────┬───────────┘
@@ -324,7 +324,8 @@ Java code: `pipeline-watcher/src/main/java/ai/infrrd/idc/watcher/`.
 | `env/MongoGuard.java` | Remembers each prod's Mongo lag and lock queue, so Mongo checks can pause while Mongo struggles. |
 | `env/MongoHealth.java` | Keeps the latest Mongo numbers per prod for the Mongo health page, and decides each card's colour. |
 | `env/IndexInventory.java` | Keeps each prod's list of indexes for the indexes page, and works out differences between prods. |
-| `check/` | The 14 checks (one class each), plus shared pieces: `Check` (what every check must provide), `CheckResult` (what a check returns), `DocQueries` (shared Mongo filters), `StuckRule` (the stuck and SLA rules), `GrafanaLinks` (builds "open in Grafana" links). |
+| `env/NtpRates.java` | Keeps each client's daily NTP rate (last 30 days) for the NTP rates page. |
+| `check/` | The 15 checks (one class each), plus shared pieces: `Check` (what every check must provide), `CheckResult` (what a check returns), `DocQueries` (shared Mongo filters), `StuckRule` (the stuck and SLA rules), `GrafanaLinks` (builds "open in Grafana" links). |
 | `constants/ErrorCatalog.java` | A fixed list of 39 known error messages and what they mean (used by the logs check). |
 | `board/CheckRunner.java` | The timer that decides which checks to run, runs them, and handles failures. |
 | `board/StatusBoard.java` | Stores all results, works out each prod's colour, remembers when issues started and ended. |
@@ -332,10 +333,10 @@ Java code: `pipeline-watcher/src/main/java/ai/infrrd/idc/watcher/`.
 | `trace/DocTracer.java` | DocTrace (section 18). |
 | `api/StatusController.java` | The web addresses for the dashboard: status, resolved issues, acks, kill switch. |
 | `api/TraceController.java` | The web address for DocTrace. |
-| `api/MongoController.java`, `api/IndexController.java` | The web addresses for the Mongo health and indexes pages. |
+| `api/MongoController.java`, `api/IndexController.java`, `api/NtpController.java` | The web addresses for the Mongo health, indexes and NTP rates pages. |
 | `src/main/resources/application.yml` | All settings and limits. **No passwords.** |
 | `src/main/resources/static/index.html` | The dashboard page (HTML + JavaScript in one file). |
-| `src/main/resources/static/mongo.html`, `indexes.html` | The Mongo health and indexes pages. |
+| `src/main/resources/static/mongo.html`, `indexes.html`, `ntp.html` | The Mongo health, indexes and NTP rates pages. |
 | `pipeline-watcher/application-local.yml` | **Your logins**, on your machine only. Not in git, not in the built jar. |
 | `src/test/java/...` | The automated tests (section 24). |
 
@@ -367,7 +368,7 @@ CheckRunner ──runs──► a Check ──uses──► EnvContext (Mongo + 
 4. Saved data from the last run is loaded: acknowledgements (`pipeline-watcher-acks.json`) and when each issue was
    first and last seen (`pipeline-watcher-state.json`; entries older than 24 hours are dropped).
 5. **`CheckRunner`** registers each prod on the status board and gives every (prod, check) pair a **random start
-   delay** of up to half its interval. Without this, all 126 pairs (14 checks × 9 prods) would hit the prods in the
+   delay** of up to half its interval, but never more than 3 minutes (so hourly checks like indexes and NTP rates fill their pages soon after a restart). Without this, all ~128 pairs (14 checks × 9 prods, plus NTP rates on the 2 prods that have NTP clients) would hit the prods in the
    same second. Example: a 5-minute check starts somewhere in its first 2½ minutes.
 6. The website starts at **`http://localhost:8530/pipeline-watcher/`**.
 
@@ -566,8 +567,9 @@ waits for a check, so one slow or broken prod never delays the others.
 ### 11.2 When a check finishes
 
 - **Success** → its result goes to the status board (section 15).
-- **Error** → the board stores a short, cleaned error message (never a username or password) and the prod shows a
-  **"Check failing · <check>"** row. The check's last successful findings **stay** on the board, marked "last
+- **Error** → the board stores a short, cleaned error message (never a username or password). **One** failed run is
+  ignored on the board (it's almost always a network blip on our side) and only shows in the Checks list. After
+  **2 failed runs in a row**, the prod shows a **"Check failing · <check>"** row. The check's last successful findings **stay** on the board, marked "last
   confirmed N min ago (check failing now)", so a problem doesn't vanish just because Grafana or Mongo was briefly
   unreachable.
 
@@ -644,7 +646,7 @@ noisy. The numbers quoted in section 13 ("found on…") come from those tests.
 
 ---
 
-## 13. The 14 checks, one by one
+## 13. The 15 checks, one by one
 
 | # | Check (name in code) | Runs every | Reads | Can turn the board |
 |---|---|---|---|---|
@@ -662,6 +664,7 @@ noisy. The numbers quoted in section 13 ("found on…") come from those tests.
 | 12 | Intake (`intake`) | 15 min | Mongo | amber / red (silent for now) |
 | 13 | Platform drops (`platform-drops`) | 5 min | Mongo | amber |
 | 14 | Mongo indexes (`indexes`) | 1 h (reads every 6 h) | Mongo + Prometheus | never (page only) |
+| 15 | NTP rates (`ntp`) | 1 h | Mongo | never (page only) |
 
 Ideas behind checks 9–12, the first steps, DocTrace and the safety switches come from a colleague's design ("Wizrrd").
 
@@ -977,7 +980,7 @@ harmless.
 - Autoscaler failing: the scaler can't read its trigger (queue, metric or credentials). Until it's fixed, the service
   won't scale with load.
 - HTTP 5xx / consumer errors: check that service's logs and whether a deploy just happened.
-- 401/403: usually the client's expired key. The CS team contacts the client; no platform change needed.
+- 401/403: the card lists the top endpoints, and the first step follows the top one. If it is a UI login call (`/saml/...`, `/metabase-proxy/...`), a user's single sign-on session expired or is looping: fine if it stops in ~30 min, otherwise check the SAML / identity provider setup (for example, an expired certificate). If it is an API call (such as document upload), a client is using an expired key: the CS team contacts the client, and no platform change is needed.
 
 ---
 
@@ -1146,6 +1149,39 @@ but not all.
 
 The page only **suggests**. Dropping an index is a decision made with DevOps, after checking the code and rare jobs.
 
+### 13.15 NTP rates: "How many documents go through with no human touch?"
+
+**In plain words:** for each client we report NTP for, count per day how many documents needed **no human
+correction**, and show the rate on the NTP rates page (section 20.2). This check **never puts anything on the board**.
+
+**Words:** **NTP** = "no touch processing": the document's data was good enough that nobody had to fix it. The
+higher, the better for the client (fewer people needed) and for us (the models are doing their job).
+
+**Each client has its own definition**, taken from the account team's own query, so our number matches theirs:
+
+| Method (`method` in settings) | Used for | A document counts as NTP when… | Out of… |
+|---|---|---|---|
+| `ntp-flag` | Ascensus (usprod) | it has `isNTPDocument: true` | completed (`PROCESSING_COMPLETED`), active documents |
+| `no-correction` | SWBC Mortgage, SWBC Auto (swbcprod) | its `subStatus` is "No correction needed" (the reviewer **skipped** it) | child documents (not the parent file) that reached a review outcome or are waiting for one, split into **NON-LIST** (`splitLevel` 1) and **LIST** (`splitLevel` 2) |
+
+**What it reads:** from Mongo (secondary), every **hour**: the `document` collection, **last 30 days** by
+`createdDate`, grouped per UTC day. The only change from the account teams' queries is that time window (the SWBC
+ones had none, which would read every document ever).
+
+**Cost (checked 2026-11-16):** SWBC Auto, the busiest, reads ~56k documents through an index in about 5 seconds.
+
+**Things that make the numbers move, so you don't misread them:**
+- **Ascensus:** about 15–20% of completed documents every day have **no `isNTPDocument` flag at all**. The
+  account team's query counts them as "not NTP", so we do too, and the page shows how many there are. Counting
+  only flagged documents would give a much higher rate (about 96% instead of 79% for 1–11 Nov 2026), so always say which.
+- **SWBC:** documents still waiting for review count as "not skipped". **Today's and yesterday's** rates are
+  therefore lower than they will end up; the page stripes those bars.
+- **Weekends:** few documents, so the rate jumps around. Those bars are faded.
+- SWBC counts only the client's main API consumer (`consumerId`); a few uploads from other logins are left out on purpose.
+
+**Why no alert yet:** a drop in NTP usually means a model or config change went wrong, which no other check sees.
+But first we need a few weeks of numbers to know each client's normal swing, or the alert would be noise.
+
 ---
 
 ## 14. The error list (`constants/ErrorCatalog.java`)
@@ -1201,10 +1237,12 @@ part of the key, so "9 stuck" and "12 stuck" are the same issue.
   issue look brand new. "First seen" means first seen **by this service**, not when the problem really started.
 - **Last seen:** the latest time it was reported.
 - **Resolved:** when the check runs **successfully** and doesn't report the issue any more, it moves to the
-  **Resolved** list (kept 24 hours). INFO items coming and going aren't listed there.
+  **Resolved** list (kept 24 hours). INFO items coming and going aren't listed there. Each resolved issue keeps the
+  **document ids it last listed**; click one to DocTrace it and see where that document is now.
 - **Still there while the check fails:** if the check can't run (Grafana or Mongo unreachable), its issues stay in
   "Firing now" with "· last confirmed N min ago (check failing now)", plus one **"Check failing"** row for the prod
-  (or "N checks failing").
+  (or "N checks failing"). This happens only after **2 failed runs in a row**; a single failed run keeps the last
+  result as it was and never reaches the Resolved list.
 
 Many rules look at a recent window (e.g. module failures in the last 15 minutes). Such an issue resolves once new
 failures stop, even if the documents that already failed are still failed. "Resolved" means "the rule no longer
@@ -1432,7 +1470,9 @@ There's an **Indexes** button at the top, which opens the indexes page.
 
 ---
 
-## 20. The indexes page
+## 20. The indexes and NTP rates pages
+
+### 20.1 The indexes page
 
 Address: `/pipeline-watcher/indexes.html` (the "Indexes" button on the Mongo health page). Filled by check 13.14.
 
@@ -1451,6 +1491,22 @@ How to read **keys**: `{"status": 1, "createdDate": -1}` means "sorted by status
 
 Like the other pages, it reads from the service's memory, so opening it adds no load.
 
+### 20.2 The NTP rates page
+
+Address: `/pipeline-watcher/ntp.html` (the "NTP rates" button at the top of the dashboard; hidden in TV mode). Filled
+by check 13.15. Reads from the service's memory, so opening it adds no load.
+
+One card per client:
+- **Top line:** the client's name, its prod, when it was last read, and the definition in one sentence. If the last
+  read failed, it says why and shows the previous numbers.
+- **Per series** (one for Ascensus; NON-LIST and LIST for SWBC):
+  - the **big number** is the rate over the **last 7 days**, with the documents behind it;
+  - below it, the change against the **7 days before** (green up, amber down);
+  - then the 30-day rate, yesterday, today so far, the count of unflagged or still-in-review documents, and (Ascensus)
+    the number of NTP pages;
+  - on the right, a **bar per day** for 30 days (0–100%). Hover a bar for that day's numbers. Faded = fewer than 20
+    documents that day. Striped = some documents still waiting for review. A gap = no documents.
+
 ---
 
 ## 21. Web addresses (API)
@@ -1466,6 +1522,7 @@ All addresses start with `http://localhost:8530/pipeline-watcher`.
 | `GET /api/trace?env=usprod&id=…` | DocTrace for a document id or request id. |
 | `/mongo.html`, `GET /api/mongo` | The Mongo health page, and its data. |
 | `/indexes.html`, `GET /api/indexes` | The indexes page, and its data (each prod's index list, plus differences between prods). |
+| `/ntp.html`, `GET /api/ntp` | The NTP rates page, and its data (each client's counts per day, last 30 days). |
 | `POST /api/pause`, `DELETE /api/pause` | Kill switch on / off. |
 | `POST /api/acks` | Acknowledge an issue. Body: `{"key": …, "hours": …, "reason": …, "by": …}`. |
 | `DELETE /api/acks?key=…` | Remove an acknowledgement. |
@@ -1570,7 +1627,7 @@ Or run `PipelineWatcherApplication` in IntelliJ. Your logins are read from `appl
 | `usprod/queues failed after … ms: …` | A check failed, with the reason |
 | `Loaded N acks from …` | Saved acknowledgements were loaded |
 
-### 24.3 The tests (57, all passing)
+### 24.3 The tests (65, all passing)
 
 Tests run with `mvn test` (and as part of `mvn package`). They test the **rules and decisions** without connecting to
 any prod:
@@ -1586,7 +1643,9 @@ any prod:
 | `MongoGuardTest` | Mongo reads pause on lag or lock queue, and old readings never block. |
 | `MongoHealthTest` | The Mongo page's colours: normal lag is healthy, full or soon-full disks, missing or down members, stale data. |
 | `EnvRegistryTest` | The primary is never chosen, even with a direct connection. |
-| `StatusBoardTest` | An issue stays on the board while its check is failing. |
+| `StatusBoardTest` | An issue stays on the board while its check is failing; one failed run (a blip) shows nothing; a resolved issue keeps its document ids. |
+| `InfraCheckTest` | 401/403 spike: names the top endpoints, tells UI login apart from API keys, ignores small or usual volumes. |
+| `NtpRateCheckTest` | NTP counting (a missing flag counts as not NTP), LIST / NON-LIST split, docs waiting for review, the query keeps the account team's filters. |
 | `PlatformDropCheckTest` | One dropped document is enough; recovered ones are ignored; the error text matches. |
 | `IndexCheckTest`, `IndexInventoryTest` | Index keys, options and sizes; "unused" only with usage numbers and 30 days of counting; `_id`/unique/TTL kept; differences compare keys, not names; a failed read keeps the old data. |
 
@@ -1639,6 +1698,15 @@ Rules every check must follow:
 - Every Mongo query has a time window, a time limit and, where useful, a result limit.
 - Never put a username, password or secret into a finding or log line.
 - Prefer a few rows with counts over many rows: the TV fits about 12.
+
+### 25.4 Adding a client to the NTP rates page
+
+1. Get the account team's NTP query for that client, and find its prod and `userModelId`.
+2. If it matches one of the two methods in section 13.15, add an entry under `ntp-rates` in `application.yml`:
+   `name`, `env`, `method`, `user-model-id`, and `consumer-id` if their query filters on one. No code change.
+3. If it counts NTP some other way, add a new method in `NtpRateCheck` (its `pipeline()` and a pure counting method)
+   with a test.
+4. Run their query and ours for the same dates by hand; the numbers must match before it goes on the page.
 
 ---
 
@@ -1706,7 +1774,8 @@ All of these come from looking at real prod data:
 3. Move it into our infrastructure network (e.g. Kubernetes) with permanent routes to all prods, and add a login to
    the pages. The TV then only runs a browser.
 4. Switch on the Mongo exporter's index counters, so the indexes page can show unused indexes.
-5. Later: Slack messages, more checks, more document ids, and an AI-written first analysis for red issues.
+5. After a few weeks of NTP numbers, add an alert when a client's NTP rate drops well below its normal; add more clients.
+6. Later: Slack messages, more checks, more document ids, and an AI-written first analysis for red issues.
 
 **Still to decide:** the success target, the full list of "waiting for review" statuses, whether UATs go on the TV, and
 who owns this long term.
@@ -1729,7 +1798,9 @@ new failures stop, even if the already-failed documents are still failed. Trace 
 
 **Why does a prod show amber "Check failing"?**
 The watcher couldn't run one of its checks there (usually the network or a login). It means "we're partly blind
-there", not that the prod itself is broken. The reason is in "Resolved / Checks".
+there", not that the prod itself is broken. The reason is in "Resolved / Checks". It only appears after 2 failed runs
+in a row, so it's more than a blip. **If many prods show it at the same moment, the problem is on the watcher's side**
+(VPN dropped, Wi-Fi, laptop asleep), not in the prods: check your VPN first.
 
 **The board says 66 errors. Did 66 documents fail?**
 Not necessarily. Log counts are **lines**, and one document can log many lines while retrying. Trace a few of the

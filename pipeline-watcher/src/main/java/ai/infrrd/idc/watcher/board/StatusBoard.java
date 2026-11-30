@@ -36,8 +36,17 @@ public class StatusBoard {
 
     public enum EnvState { OK, WARNING, CRITICAL, UNREACHABLE, STARTING, NOT_CONFIGURED }
 
-    public record CheckState(String check, Instant lastRun, Instant lastSuccess, String error, CheckResult result) {
+    /** {@code failuresInARow}: 0 after a success. */
+    public record CheckState(String check, Instant lastRun, Instant lastSuccess, String error, CheckResult result,
+            int failuresInARow) {
     }
+
+    /**
+     * A check is shown as failing only after this many failed runs in a row. One failed run is almost always a network
+     * blip on our side (VPN, Wi-Fi): on 2026-11-16 all 9 prods "failed" within the same 30 s and recovered a minute later.
+     * Its last result stays on the board meanwhile, and the Checks list still shows the error.
+     */
+    static final int FAILURES_BEFORE_SHOWN = 2;
 
     /**
      * One issue on the board. {@code key} identifies it across runs (env|check|title) and is what acks use.
@@ -47,12 +56,16 @@ public class StatusBoard {
             Instant lastSeen, AckStore.Ack ack, boolean reopened) {
     }
 
+    /** {@code sampleIds}: the document ids it last listed, so "which doc was it?" can be answered after it clears. */
     public record Resolved(String env, String check, String title, Severity severity, Instant firstSeen,
-            Instant resolvedAt) {
+            Instant resolvedAt, List<String> sampleIds) {
     }
 
-    /** Public so it can be saved/loaded as JSON; not part of the API. */
-    public record Seen(Instant first, Instant last, Severity severity, String title, String check) {
+    /**
+     * Public so it can be saved/loaded as JSON; not part of the API. {@code sampleIds}: the latest non-empty ids the
+     * issue listed (null in state files written before 2026-11-17).
+     */
+    public record Seen(Instant first, Instant last, Severity severity, String title, String check, List<String> sampleIds) {
     }
 
     public record Point(long t, double v) {
@@ -132,14 +145,16 @@ public class StatusBoard {
     }
 
     public void success(String env, String check, CheckResult result, Instant now) {
-        states.get(env).put(check, new CheckState(check, now, now, null, result));
+        states.get(env).put(check, new CheckState(check, now, now, null, result, 0));
         var active = new java.util.HashSet<String>();
         for (var f : result.findings()) {
             // INFO (recurring known errors) is tracked too, so the page can tell which appeared since start.
             var k = key(env, check, f.title());
             active.add(k);
-            seen.merge(k, new Seen(now, now, f.severity(), f.title(), check),
-                    (old, neu) -> new Seen(old.first(), now, neu.severity(), neu.title(), check));
+            var ids = f.sampleIds() == null ? List.<String>of() : f.sampleIds();
+            seen.merge(k, new Seen(now, now, f.severity(), f.title(), check, ids),
+                    (old, neu) -> new Seen(old.first(), now, neu.severity(), neu.title(), check,
+                            ids.isEmpty() && old.sampleIds() != null ? old.sampleIds() : ids));
         }
         resolveMissing(env, check, active, now);
         resolveMissing(env, FAILING, java.util.Set.of(), now, check);
@@ -157,11 +172,15 @@ public class StatusBoard {
     }
 
     public void failure(String env, String check, String error, Instant now) {
-        seen.merge(key(env, FAILING, check), new Seen(now, now, Severity.WARNING, "Check failing · " + check, FAILING),
-                (old, neu) -> new Seen(old.first(), now, old.severity(), old.title(), FAILING));
         var previous = states.get(env).get(check);
+        int inARow = previous == null ? 1 : previous.failuresInARow() + 1;
+        if (inARow >= FAILURES_BEFORE_SHOWN) {
+            // Only from the point it's shown, so a one-off blip never lands in the resolved list either.
+            seen.merge(key(env, FAILING, check), new Seen(now, now, Severity.WARNING, "Check failing · " + check, FAILING, List.of()),
+                    (old, neu) -> new Seen(old.first(), now, old.severity(), old.title(), FAILING, List.of()));
+        }
         states.get(env).put(check, new CheckState(check, now, previous == null ? null : previous.lastSuccess(), error,
-                previous == null ? null : previous.result()));
+                previous == null ? null : previous.result(), inARow));
     }
 
     private static final String FAILING = "check-failing";
@@ -179,7 +198,8 @@ public class StatusBoard {
                 var s = seen.remove(k);
                 if (s != null && s.severity() != Severity.INFO) { // recurring errors coming and going isn't news
                     synchronized (resolved) {
-                        resolved.addFirst(new Resolved(env, s.check(), s.title(), s.severity(), s.first(), now));
+                        resolved.addFirst(new Resolved(env, s.check(), s.title(), s.severity(), s.first(), now,
+                                s.sampleIds() == null ? List.of() : s.sampleIds()));
                         while (resolved.size() > MAX_RESOLVED
                                 || resolved.peekLast().resolvedAt().isBefore(now.minus(HISTORY))) {
                             resolved.removeLast();
@@ -217,8 +237,11 @@ public class StatusBoard {
         for (var s : checks.values()) {
             boolean ok = s.error() == null;
             checkViews.add(new CheckView(s.check(), ok, s.lastSuccess(), s.error()));
-            if (ok) {
-                s.result().findings().forEach(f -> findings.add(issue(env, s.check(), f)));
+            if (ok || s.failuresInARow() < FAILURES_BEFORE_SHOWN) {
+                // Healthy, or a single failed run (likely a blip): show its last result as it was.
+                if (s.result() != null) {
+                    s.result().findings().forEach(f -> findings.add(issue(env, s.check(), f)));
+                }
             } else {
                 failingChecks.add(s);
                 // Keep what it last found: an issue must not vanish just because the check can't run right now
