@@ -78,7 +78,7 @@ public class CheckRunner {
         for (var env : envs.all()) {
             board.register(env.name(), checks.stream().anyMatch(c -> c.appliesTo(env)));
             // Spread first runs over each check's interval instead of firing everything at once on startup, but never
-            // more than MAX_START_DELAY: hourly checks (indexes, ntp) left their pages empty for up to 30 min after a restart.
+            // more than MAX_START_DELAY: hourly checks (ntp) left their pages empty for up to 30 min after a restart.
             for (var check : checks) {
                 long jitterMs = ThreadLocalRandom.current().nextLong(Math.max(1, startDelayBound(check.interval()).toMillis()));
                 lastStart.put(env.name() + "/" + check.name(), startedAt.minus(check.interval()).plusMillis(jitterMs));

@@ -177,6 +177,82 @@ public class GrafanaClient {
         return new CheckResult.Link(label + " · " + window(from, to), baseUrl + "/d/" + LOGS_DASHBOARD_UID + "/logs" + query);
     }
 
+    /** "Kubernetes / Views / Pods": restarts, OOM kills, CPU and memory vs limits per pod. */
+    private static final String PODS_DASHBOARD_UID = "k8s_views_pods";
+    /** "JVM (Micrometer)": heap per pool, GC pauses. One pod at a time. */
+    private static final String JVM_DASHBOARD_UID = "2CNrwqS4k";
+    /** Dashboard UID -> exists in this Grafana. Not every prod has every dashboard; a missing one gets no link. */
+    private final Map<String, Boolean> dashboards = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Link to the Pods view for these pods (one or more, same namespace): the place to see restarts, OOM kills and
+     * memory against the limit. Throws if the dashboard isn't in this Grafana, so the caller simply has no link.
+     */
+    public CheckResult.Link podsLink(String label, String namespace, List<String> pods, Instant from, Instant to)
+            throws IOException, InterruptedException {
+        requireDashboard(PODS_DASHBOARD_UID);
+        var q = new ArrayList<String[]>();
+        q.add(new String[] { "orgId", "1" });
+        q.add(new String[] { "from", UTC_ISO.format(from) });
+        q.add(new String[] { "to", UTC_ISO.format(to) });
+        q.add(new String[] { "timezone", "utc" });
+        q.add(new String[] { "var-datasource", datasourceUid() });
+        q.add(new String[] { "var-cluster", "" });
+        q.add(new String[] { "var-namespace", namespace });
+        if (pods.isEmpty()) {
+            q.add(new String[] { "var-pod", ALL });
+        }
+        pods.forEach(p -> q.add(new String[] { "var-pod", p }));
+        q.add(new String[] { "var-resolution", "30s" });
+        q.add(new String[] { "var-job", "kube-state-metrics" });
+        return new CheckResult.Link(label + " · " + window(from, to),
+                baseUrl + "/d/" + PODS_DASHBOARD_UID + "/kubernetes-views-pods" + query(q));
+    }
+
+    /** Link to the JVM (Micrometer) dashboard for one pod: heap per pool and GC. */
+    public CheckResult.Link jvmLink(String label, String namespace, String pod, Instant from, Instant to)
+            throws IOException, InterruptedException {
+        requireDashboard(JVM_DASHBOARD_UID);
+        var q = new ArrayList<String[]>();
+        q.add(new String[] { "orgId", "1" });
+        q.add(new String[] { "from", UTC_ISO.format(from) });
+        q.add(new String[] { "to", UTC_ISO.format(to) });
+        q.add(new String[] { "timezone", "utc" });
+        q.add(new String[] { "var-namespace", namespace });
+        q.add(new String[] { "var-pod", pod });
+        return new CheckResult.Link(label + " · " + window(from, to),
+                baseUrl + "/d/" + JVM_DASHBOARD_UID + "/jvm-micrometer" + query(q));
+    }
+
+    private static String query(List<String[]> pairs) {
+        var sb = new StringBuilder();
+        for (var kv : pairs) {
+            sb.append(sb.isEmpty() ? "?" : "&").append(kv[0]).append('=')
+                    .append(URLEncoder.encode(kv[1], StandardCharsets.UTF_8));
+        }
+        return sb.toString();
+    }
+
+    /** Asks Grafana once per dashboard; a 404 is remembered, other errors are retried next time. */
+    private void requireDashboard(String uid) throws IOException, InterruptedException {
+        var known = dashboards.get(uid);
+        if (known == null) {
+            try {
+                get("/api/dashboards/uid/" + uid);
+                known = true;
+            } catch (IOException e) {
+                if (!String.valueOf(e.getMessage()).contains("HTTP 404")) {
+                    throw e;
+                }
+                known = false;
+            }
+            dashboards.put(uid, known);
+        }
+        if (!known) {
+            throw new IOException("Dashboard " + uid + " not in " + baseUrl);
+        }
+    }
+
     /** "27 Oct 14:05 → 15:05 UTC" (the date is repeated only when the window crosses midnight). */
     private static String window(Instant from, Instant to) {
         var f = UTC_LABEL.format(from);

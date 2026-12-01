@@ -34,7 +34,6 @@ java -jar target/pipeline-watcher-1.0.jar
 | llm-failures | 2 min | > 20% failed calls for a model (≥ 20 calls / 10 min) |
 | module-failures | 2 min | > 10 failed audit rows for one module / 15 min |
 | platform-drops | 5 min | any doc still failed after a pod crash/restart ("Skipping redelivered message", last 24 h): safe to replay |
-| indexes | 6 h | page only (`/indexes.html`): every Mongo index per prod, differences between prods, unused indexes (needs the exporter's `--collector.indexstats`) |
 | ntp | 1 h | page only (`/ntp.html`): each configured client's NTP / skip rate per day, last 30 days (clients under `watcher.ntp-rates`) |
 | queues | 1 min | messages + 0 consumers for 10 min; backlog > 50 for 30 min and growing |
 | pods | 2 min | crash loop; OOMKilled + recent restart; 3+ restarts / 30 min; heap > 90%; deployment missing pods |

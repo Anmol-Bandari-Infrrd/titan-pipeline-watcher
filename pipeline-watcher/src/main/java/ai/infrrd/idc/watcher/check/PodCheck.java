@@ -102,11 +102,10 @@ public class PodCheck implements Check {
         }
         heap.forEach(s -> findings.add(new Finding(Severity.WARNING, "Heap high · " + workload(s),
                 Math.round(s.value() * 100), "% Java heap used for 15 min (" + s.labels().get("namespace") + ")", List.of(),
-                podLinks(env, s, now))));
+                heapLinks(env, s, now))));
         unavailable.forEach(s -> findings.add(new Finding(Severity.WARNING, "Pods unavailable · " + s.labels().get("deployment"),
                 Math.round(s.value()), "replicas missing for 10 min (" + s.labels().get("namespace") + ")", List.of(),
-                GrafanaLinks.of(env, () -> env.grafana().logsLink("Logs & restarts of " + s.labels().get("deployment") + "",
-                        s.labels().get("namespace"), s.labels().get("deployment"), "", now.minus(Duration.ofHours(6)), now)))));
+                links(env, s.labels().get("namespace"), s.labels().get("deployment"), now))));
 
         return new CheckResult(findings.stream().map(f -> f.withFirstStep(firstStep(f.title()))).toList(),
                 Map.of("podRestarts30m", totalRestarts));
@@ -127,10 +126,49 @@ public class PodCheck implements Check {
         return "Check why pods can't start: image pull, no node capacity, failing readiness probe (Kubernetes events / logs).";
     }
 
-    /** The workload on the Logs dashboard: its logs plus restart, CPU and memory panels. */
+    /** Restarts / OOM / crash loop: the Pods view (restarts, OOM kills, memory vs limit) first, then the logs. */
     private static List<CheckResult.Link> podLinks(EnvContext env, GrafanaClient.Sample s, Instant now) {
-        return GrafanaLinks.of(env, () -> env.grafana().logsLink("Logs & restarts of " + workload(s) + "",
-                s.labels().get("namespace"), workload(s), "", now.minus(Duration.ofHours(6)), now));
+        return links(env, s.labels().get("namespace"), workload(s), now);
+    }
+
+    private static List<CheckResult.Link> links(EnvContext env, String namespace, String workload, Instant now) {
+        var from = now.minus(Duration.ofHours(6));
+        return GrafanaLinks.of(env,
+                () -> env.grafana().podsLink("Pods: restarts & memory of " + workload, namespace,
+                        podsOf(env.grafana(), namespace, workload), from, now),
+                () -> env.grafana().logsLink("Logs of " + workload, namespace, workload, "", from, now));
+    }
+
+    /** Heap high: the JVM dashboard on the pod with the fullest heap, then the Pods view and the logs. */
+    private static List<CheckResult.Link> heapLinks(EnvContext env, GrafanaClient.Sample s, Instant now) {
+        var g = env.grafana();
+        var namespace = s.labels().get("namespace");
+        var w = workload(s);
+        var from = now.minus(Duration.ofHours(6));
+        var links = new ArrayList<CheckResult.Link>(GrafanaLinks.of(env, () -> {
+            var top = g.instantQuery("topk(1, sum by (pod) (jvm_memory_used_bytes{area=\"heap\",namespace=\"" + namespace
+                    + "\",pod=~\"" + podRegex(w) + "\"}) / sum by (pod) (jvm_memory_max_bytes{area=\"heap\",namespace=\""
+                    + namespace + "\",pod=~\"" + podRegex(w) + "\"} > 0))");
+            if (top.isEmpty()) {
+                throw new java.io.IOException("no JVM pod for " + w);
+            }
+            var pod = top.get(0).labels().get("pod");
+            return g.jvmLink("JVM heap of " + pod, namespace, pod, from, now);
+        }));
+        links.addAll(links(env, namespace, w, now));
+        return links;
+    }
+
+    /** The workload's current pods (max 10), so the dashboard opens on them instead of the whole namespace. */
+    private static List<String> podsOf(GrafanaClient g, String namespace, String workload) throws Exception {
+        return g.instantQuery("max by (pod) (kube_pod_info{namespace=\"" + namespace + "\",pod=~\"" + podRegex(workload) + "\"})")
+                .stream().map(p -> p.labels().get("pod")).filter(java.util.Objects::nonNull).sorted().limit(10).toList();
+    }
+
+    /** Pods of a Deployment (name-hash-suffix) or the StatefulSet pod itself (name). Names are [a-z0-9.-]. */
+    private static String podRegex(String workload) {
+        var w = workload.replace(".", "\\\\.");
+        return w + "|" + w + "-[a-z0-9]{8,10}-[a-z0-9]{5}";
     }
 
     /**
