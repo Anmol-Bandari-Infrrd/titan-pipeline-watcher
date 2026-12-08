@@ -20,7 +20,7 @@ public record CheckResult(List<Finding> findings, Map<String, Double> values) {
 
     /**
      * @param title     short, TV-readable: what + where, e.g. "Docs stuck at GENIE"
-     * @param sampleIds a few document IDs for whoever investigates (never shown on the TV)
+     * @param sampleIds the affected document IDs, up to watcher.sample-size, for whoever investigates (never shown on the TV)
      * @param links     Grafana links that open the data behind this finding
      * @param firstStep what the on-call should do first (runbook advice; the watcher itself never acts)
      */

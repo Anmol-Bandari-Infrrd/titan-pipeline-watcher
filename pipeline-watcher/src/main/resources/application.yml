@@ -43,7 +43,9 @@ watcher:
     BIBOT_VISION: 45
     TABL_GENIE: 60
   sla-risk-fraction: 0.7
-  sample-size: 20
+  # Max document ids kept per finding (the drawer shows 20 and folds the rest; "Copy all" copies every one).
+  # Grafana links use only the first 5, so a large value costs nothing extra on Loki.
+  sample-size: 500
   # Pods check: app namespaces only. telemetry, kube-system, mongo-backup, argo etc. are left out
   # so monitoring tooling restarting doesn't turn the board red.
   pod-namespaces: [orch, core, prep, cidc, portal, base, correction, feedback]

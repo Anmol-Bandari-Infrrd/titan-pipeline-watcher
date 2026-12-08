@@ -167,6 +167,9 @@
     font: .8rem var(--mono); color: var(--text-2); cursor: pointer; transition: border-color .12s, color .12s; }
   .chip:hover { border-color: var(--line-strong); color: var(--text); }
   .chip.action { font-family: var(--font); color: var(--info); }
+  .more-ids { flex-basis: 100%; }
+  .more-ids summary { cursor: pointer; color: var(--info); font-size: .86rem; padding: .25rem 0; width: fit-content; }
+  .more-ids .chips { margin-top: .35rem; }
   #drawer form { display: grid; gap: .9rem; padding: 1rem 1.1rem; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
   #drawer form button { justify-self: start; }
   #drawer .field { display: grid; gap: .35rem; }
@@ -400,10 +403,20 @@ function linkList(links) {
   return box;
 }
 
+const CHIPS_SHOWN = 20; // more than this fold under "Show all" so a big incident doesn't fill the drawer
 function chips(ids, env, back) {
+  const chip = id => { const c = el('span', 'chip', id); c.title = 'Click to trace this document'; c.onclick = () => openTrace(env, id, back); return c; };
   const box = el('div', 'chips');
-  ids.forEach(id => { const c = el('span', 'chip', id); c.title = 'Click to trace this document'; c.onclick = () => openTrace(env, id, back); box.append(c); });
-  if (ids.length > 1) { const all = el('span', 'chip action', 'Copy all'); all.onclick = () => copy(ids.join('\n'), 'Copied ' + ids.length + ' ids'); box.append(all); }
+  ids.slice(0, CHIPS_SHOWN).forEach(id => box.append(chip(id)));
+  if (ids.length > 1) { const all = el('span', 'chip action', 'Copy all ' + ids.length); all.onclick = () => copy(ids.join('\n'), 'Copied ' + ids.length + ' ids'); box.append(all); }
+  if (ids.length > CHIPS_SHOWN) {
+    const more = el('details', 'more-ids');
+    more.append(el('summary', null, 'Show all ' + ids.length + ' (' + (ids.length - CHIPS_SHOWN) + ' more)'));
+    const rest = el('div', 'chips');
+    ids.slice(CHIPS_SHOWN).forEach(id => rest.append(chip(id)));
+    more.append(rest);
+    box.append(more);
+  }
   return box;
 }
 async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast('Copy failed — select manually'); } }
@@ -426,7 +439,7 @@ function openIssue(key) {
     const links = x.finding.links || [];
     if (links.length) drawer.append(el('h4', null, 'Open in Grafana'), linkList(links));
     const ids = x.finding.sampleIds || [];
-    drawer.append(el('h4', null, 'Sample documents' + (ids.length ? ' (' + ids.length + ') — click one to trace it' : '')));
+    drawer.append(el('h4', null, 'Documents' + (ids.length ? ' (' + ids.length + ') — click one to trace it' : '')));
     drawer.append(ids.length ? chips(ids, x.env, () => openIssue(key)) : el('div', 'muted', 'None for this kind of issue.'));
 
     if (x.finding.severity === 'INFO') return;
